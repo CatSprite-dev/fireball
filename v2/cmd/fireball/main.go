@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/CatSprite-dev/fireball/v2/internal/metrics"
 	"github.com/CatSprite-dev/fireball/v2/internal/series"
 	"github.com/CatSprite-dev/fireball/v2/internal/snapshot"
+	"github.com/CatSprite-dev/fireball/v2/internal/store"
 	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
 )
 
@@ -47,13 +49,26 @@ func run(logger *slog.Logger) error {
 	if token == "" {
 		return errors.New("T_INVEST_TOKEN_ALL environment variable is not set")
 	}
+	dbPath := os.Getenv("FIREBALL_DB")
+	if dbPath == "" {
+		return errors.New("FIREBALL_DB environment variable is not set")
+	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 
 	client := tinvest.New(token, logger)
 
-	loader := load.New(client, baseCurrency, logger)
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
+		return fmt.Errorf("create db dir: %w", err)
+	}
+	st, err := store.Open(ctx, dbPath, logger)
+	if err != nil {
+		return fmt.Errorf("open store: %w", err)
+	}
+	defer st.Close()
+
+	loader := load.New(client, st, baseCurrency, logger)
 
 	p, err := loader.Portfolio(ctx)
 	if err != nil {

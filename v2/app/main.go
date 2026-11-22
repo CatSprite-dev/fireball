@@ -1,15 +1,19 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"log"
 	"log/slog"
 	"os"
+	"os/signal"
+	"path/filepath"
 
 	"github.com/joho/godotenv"
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/CatSprite-dev/fireball/v2/internal/load"
+	"github.com/CatSprite-dev/fireball/v2/internal/store"
 	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
 	"github.com/CatSprite-dev/fireball/v2/internal/ui"
 )
@@ -32,10 +36,27 @@ func main() {
 	if token == "" {
 		log.Fatal("T_INVEST_TOKEN_ALL is not set: put it in v2/.env or the environment")
 	}
+	dbPath := os.Getenv("FIREBALL_DB")
+	if dbPath == "" {
+		log.Fatal("FIREBALL_DB environment variable is not set")
+	}
+
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
+		log.Fatalf("create db dir: %v", err)
+	}
+	st, err := store.Open(ctx, dbPath, logger)
+	if err != nil {
+		log.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
 	client := tinvest.New(token, logger)
-	loader := load.New(client, baseCurrency, logger)
+	loader := load.New(client, st, baseCurrency, logger)
 
 	app := application.New(application.Options{
 		Name:        "Fireball Outcome",

@@ -4,6 +4,7 @@ package load
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,6 +16,7 @@ import (
 	"github.com/CatSprite-dev/fireball/v2/internal/fx"
 	"github.com/CatSprite-dev/fireball/v2/internal/ledger"
 	"github.com/CatSprite-dev/fireball/v2/internal/series"
+	"github.com/CatSprite-dev/fireball/v2/internal/store"
 	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
 )
 
@@ -24,13 +26,14 @@ var excludedAccountTypes = map[string]bool{
 
 type Loader struct {
 	client *tinvest.Client
+	st     *store.Store
 	base   string
 	logger *slog.Logger
 }
 
 // New — загрузчик с клиентом брокера, базовой валютой base и логгером.
-func New(client *tinvest.Client, base string, logger *slog.Logger) *Loader {
-	return &Loader{client: client, base: base, logger: logger}
+func New(client *tinvest.Client, store *store.Store, base string, logger *slog.Logger) *Loader {
+	return &Loader{client: client, st: store, base: base, logger: logger}
 }
 
 // Account — счёт с операциями и портфелем; у закрытого счёта портфеля нет.
@@ -59,6 +62,20 @@ func (l *Loader) Portfolio(ctx context.Context) (*Portfolio, error) {
 	accounts = filterAccounts(accounts)
 	if len(accounts) == 0 {
 		return nil, errors.New("no supported accounts")
+	}
+
+	rows := []store.Account{}
+	for _, acc := range accounts {
+		raw, err := json.Marshal(acc)
+		if err != nil {
+			return nil, fmt.Errorf("marshal account %s: %w", acc.ID, err)
+		}
+		row := store.Account{ID: acc.ID, Raw: raw}
+		rows = append(rows, row)
+	}
+
+	if err := l.st.SaveAccounts(ctx, rows); err != nil {
+		return nil, fmt.Errorf("save accounts: %w", err)
 	}
 
 	data, err := l.loadAccounts(ctx, accounts)
