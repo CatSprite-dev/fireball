@@ -3,7 +3,8 @@ package main
 import (
 	"context"
 	"embed"
-	"log"
+	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -26,32 +27,37 @@ const baseCurrency = "RUB"
 var assets embed.FS
 
 func main() {
-	// Временно, до связки ключей: токен из v2/.env.
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	if err := run(logger); err != nil {
+		logger.Error("fatal", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(logger *slog.Logger) error {
 	if _, err := os.Stat("../.env"); err == nil {
 		if err := godotenv.Load("../.env"); err != nil {
-			log.Fatalf("load ../.env: %v", err)
+			return fmt.Errorf("load ../.env: %w", err)
 		}
 	}
 	token := os.Getenv("T_INVEST_TOKEN_ALL")
 	if token == "" {
-		log.Fatal("T_INVEST_TOKEN_ALL is not set: put it in v2/.env or the environment")
+		return errors.New("T_INVEST_TOKEN_ALL is not set: put it in v2/.env or the environment")
 	}
 	dbPath := os.Getenv("FIREBALL_DB")
 	if dbPath == "" {
-		log.Fatal("FIREBALL_DB environment variable is not set")
+		return errors.New("FIREBALL_DB is not set: put it in v2/.env or the environment")
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
-
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
-		log.Fatalf("create db dir: %v", err)
+		return fmt.Errorf("create db dir: %w", err)
 	}
 	st, err := store.Open(ctx, dbPath, logger)
 	if err != nil {
-		log.Fatalf("open store: %v", err)
+		return fmt.Errorf("open store: %w", err)
 	}
 	defer st.Close()
 
@@ -86,6 +92,7 @@ func main() {
 	})
 
 	if err := app.Run(); err != nil {
-		log.Fatal(err)
+		return fmt.Errorf("run app: %w", err)
 	}
+	return nil
 }
