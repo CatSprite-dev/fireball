@@ -2,6 +2,7 @@
 import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {PortfolioService} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
 import type {Account} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
+import {dataVersion, errorText} from '../../data'
 
 // Выбранные счета живут в шапке: фильтр только сообщает о каждом изменении.
 const emit = defineEmits<{change: [accountIDs: string[]]}>()
@@ -20,16 +21,28 @@ function allOpen() {
   selected.value = opened.value.map(a => a.id)
 }
 
-onMounted(async () => {
-  document.addEventListener('mousedown', closeOutside)
+// Счета запрашиваются при открытии и после каждого нового снимка данных. Выбор сохраняется:
+// отмеченные счета, которые остались, остаются отмеченными; при первой загрузке — все открытые.
+async function load() {
   try {
-    accounts.value = (await PortfolioService.Accounts()) ?? []
-    allOpen()
+    const fresh = (await PortfolioService.Accounts()) ?? []
+    const first = accounts.value.length === 0
+    accounts.value = fresh
+    error.value = ''
+    if (first) {
+      allOpen()
+      return
+    }
+    const kept = selected.value.filter(id => fresh.some(a => a.id === id))
+    if (kept.length !== selected.value.length) selected.value = kept
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    error.value = errorText(e)
   }
-})
+}
+
+onMounted(() => document.addEventListener('mousedown', closeOutside))
 onBeforeUnmount(() => document.removeEventListener('mousedown', closeOutside))
+watch(dataVersion, load, {immediate: true})
 
 function closeOutside(e: MouseEvent) {
   if (open.value && root.value && !root.value.contains(e.target as Node)) open.value = false

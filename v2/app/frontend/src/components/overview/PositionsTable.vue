@@ -4,6 +4,7 @@ import {PortfolioService} from '../../../bindings/github.com/CatSprite-dev/fireb
 import type {Position, PositionTable} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
 import HelpMark from '../HelpMark.vue'
 import {rub, signedPercent, signedRub, tone} from '../../format'
+import {dataVersion, errorText} from '../../data'
 
 const props = defineProps<{accountIDs: string[] | null; period: string}>()
 
@@ -41,16 +42,17 @@ const error = ref('')
 // Ответы могут прийти не по порядку, если выбор меняют быстро: показываем только последний запрос.
 let request = 0
 
-watch([() => props.accountIDs, () => props.period], async ([ids, period]) => {
+watch([() => props.accountIDs, () => props.period, dataVersion], async ([ids, period], old) => {
   if (ids === null) return
   const current = ++request
-  table.value = null
+  // Пока Go обновляет данные, таблица показывает старые строки: сброс — только при смене счетов или периода.
+  if (!old || ids !== old[0] || period !== old[1]) table.value = null
   error.value = ''
   try {
     const result = await PortfolioService.Positions(ids, period)
     if (current === request) table.value = result
   } catch (e) {
-    if (current === request) error.value = e instanceof Error ? e.message : String(e)
+    if (current === request) error.value = errorText(e)
   }
 }, {immediate: true})
 

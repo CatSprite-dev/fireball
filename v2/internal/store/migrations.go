@@ -12,6 +12,44 @@ var migrations = []string{
 		id  TEXT PRIMARY KEY,
 		raw TEXT NOT NULL
 	) STRICT`,
+	`CREATE TABLE operations (
+		account_id TEXT NOT NULL,
+		id         TEXT NOT NULL,
+		date       INTEGER NOT NULL,
+		raw        TEXT NOT NULL,
+		PRIMARY KEY (account_id, id)
+	) STRICT`,
+	`CREATE INDEX operations_account_date ON operations (account_id, date)`,
+	`CREATE TABLE portfolios (
+		account_id TEXT PRIMARY KEY,
+		raw        TEXT NOT NULL,
+		fetched_at INTEGER NOT NULL
+	) STRICT`,
+	`CREATE TABLE instruments (
+		uid        TEXT PRIMARY KEY,
+		kind       TEXT NOT NULL,
+		raw        TEXT NOT NULL,
+		fetched_at INTEGER NOT NULL,
+		not_found  INTEGER NOT NULL
+	) STRICT`,
+	`CREATE TABLE candles (
+		uid TEXT NOT NULL,
+		day TEXT NOT NULL,
+		raw TEXT NOT NULL,
+		PRIMARY KEY (uid, day)
+	) STRICT`,
+	`CREATE TABLE sync_state (
+		source    TEXT NOT NULL,
+		key       TEXT NOT NULL,
+		synced_to TEXT NOT NULL,
+		PRIMARY KEY (source, key)
+	) STRICT`,
+	`CREATE TABLE accrued (
+		uid TEXT NOT NULL,
+		day TEXT NOT NULL,
+		raw TEXT NOT NULL,
+		PRIMARY KEY (uid, day)
+	) STRICT`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

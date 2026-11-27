@@ -54,15 +54,15 @@ type GroupTotal struct {
 
 // Positions — таблица бумаг по счетам accountIDs за период period (как в Overview).
 func (s *PortfolioService) Positions(ctx context.Context, accountIDs []string, period string) (PositionTable, error) {
-	d, err := s.data(ctx)
+	d, err := s.snapshot()
 	if err != nil {
 		return PositionTable{}, err
 	}
-	from, err := periodStart(period, d.today, ledger.Filter(d.portfolio.Events, accountIDs))
+	from, err := periodStart(period, d.Today, ledger.Filter(d.Portfolio.Events, accountIDs))
 	if err != nil {
 		return PositionTable{}, err
 	}
-	return positionTable(d.portfolio, d.market, s.base, from, d.today, accountIDs, period == "all")
+	return positionTable(d.Portfolio, d.Market, s.base, from, d.Today, accountIDs, period == "all")
 }
 
 // position — позиция за период в decimal, до перевода в строки.

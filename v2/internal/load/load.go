@@ -9,8 +9,6 @@ import (
 	"log/slog"
 	"time"
 
-	"golang.org/x/sync/errgroup"
-
 	"github.com/CatSprite-dev/fireball/v2/internal/convert"
 	"github.com/CatSprite-dev/fireball/v2/internal/fx"
 	"github.com/CatSprite-dev/fireball/v2/internal/ledger"
@@ -46,14 +44,10 @@ type Portfolio struct {
 	Rates      *fx.Rates
 }
 
-// Portfolio — счета, операции, валюты и курсы; события книги уже в базовой валюте.
-// Счета берутся из базы; перед этим база обновляется у брокера, если он доступен.
-func (l *Loader) Portfolio(ctx context.Context) (*Portfolio, error) {
+// readPortfolio — счета, операции, валюты и курсы; события книги уже в базовой валюте. Счета — из базы.
+func (l *Loader) readPortfolio(ctx context.Context) (*Portfolio, error) {
 	start := time.Now()
 
-	if err := l.syncAccounts(ctx); err != nil {
-		l.logger.Warn("sync accounts failed", "error", err)
-	}
 	accounts, err := l.readAccounts(ctx)
 	if err != nil {
 		return nil, err
@@ -74,9 +68,9 @@ func (l *Loader) Portfolio(ctx context.Context) (*Portfolio, error) {
 		return nil, err
 	}
 
-	currencies, err := l.client.GetCurrencies(ctx, tinvest.InstrumentStatusAll)
+	currencies, err := l.readCurrencies(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("get currencies: %w", err)
+		return nil, err
 	}
 	cur, err := convert.NewCurrencies(currencies)
 	if err != nil {
@@ -97,37 +91,60 @@ func (l *Loader) Portfolio(ctx context.Context) (*Portfolio, error) {
 	return &Portfolio{Accounts: data, Events: events, Currencies: cur, Rates: rates}, nil
 }
 
+// loadAccounts — счета с операциями и последним портфелем из базы. У открытого счёта портфель обязателен:
+// без него расхождение с брокером посчиталось бы от нуля.
 func (l *Loader) loadAccounts(ctx context.Context, accounts []tinvest.Account) ([]Account, error) {
-	results := make([]Account, len(accounts))
-	now := time.Now()
-
-	g, gctx := errgroup.WithContext(ctx)
-	for i, acc := range accounts {
-		g.Go(func() error {
-			ops, err := l.client.GetOperationsByCursor(gctx, tinvest.OperationsFilter{
-				AccountID: acc.ID,
-				From:      &acc.OpenedDate,
-				To:        &now,
-			})
-			if err != nil {
-				return fmt.Errorf("account %s: %w", acc.ID, err)
-			}
-			var portfolio *tinvest.Portfolio
-			if acc.Status != "ACCOUNT_STATUS_CLOSED" {
-				portfolio, err = l.client.GetPortfolio(gctx, acc.ID, l.base)
-				if err != nil {
-					return fmt.Errorf("account %s: %w", acc.ID, err)
-				}
-			}
-			results[i] = Account{Account: acc, Operations: ops, Portfolio: portfolio}
-			return nil
-		})
-	}
-
-	if err := g.Wait(); err != nil {
+	portfolios, err := l.readPortfolios(ctx)
+	if err != nil {
 		return nil, err
 	}
+	results := make([]Account, 0, len(accounts))
+	for _, acc := range accounts {
+		ops, err := l.readOperations(ctx, acc.ID)
+		if err != nil {
+			return nil, err
+		}
+		var portfolio *tinvest.Portfolio
+		if acc.Status != string(tinvest.AccountStatusClosed) {
+			portfolio = portfolios[acc.ID]
+			if portfolio == nil {
+				return nil, fmt.Errorf("account %s: no portfolio in store", acc.ID)
+			}
+		}
+		results = append(results, Account{Account: acc, Operations: ops, Portfolio: portfolio})
+	}
 	return results, nil
+}
+
+// storedEvents — события и справочник валют из базы для синхронизации: та же цепочка, что в readPortfolio,
+// но без перевода в базовую валюту — для решения, что докачивать, нужны только инструменты событий.
+func (l *Loader) storedEvents(ctx context.Context) ([]ledger.Event, convert.Currencies, error) {
+	accounts, err := l.readAccounts(ctx)
+	if err != nil {
+		return nil, convert.Currencies{}, err
+	}
+	var data []Account
+	for _, acc := range filterAccounts(accounts) {
+		ops, err := l.readOperations(ctx, acc.ID)
+		if err != nil {
+			return nil, convert.Currencies{}, err
+		}
+		data = append(data, Account{Account: acc, Operations: ops})
+	}
+	events, err := buildEvents(data)
+	if err != nil {
+		return nil, convert.Currencies{}, err
+	}
+	currencies, err := l.readCurrencies(ctx)
+	if err != nil {
+		return nil, convert.Currencies{}, err
+	}
+	cur, err := convert.NewCurrencies(currencies)
+	if err != nil {
+		return nil, convert.Currencies{}, fmt.Errorf("currencies: %w", err)
+	}
+	ledger.InheritInstruments(events)
+	return ledger.AddCurrencyLegs(events, cur.ByAsset), cur, nil
 }
 
 func buildEvents(data []Account) ([]ledger.Event, error) {
@@ -147,20 +164,26 @@ func buildEvents(data []Account) ([]ledger.Event, error) {
 	return selected, nil
 }
 
-func (l *Loader) loadRates(ctx context.Context, cur convert.Currencies, events []ledger.Event) (*fx.Rates, error) {
-	needed := make(map[string]bool)
-	var earliest time.Time
+// neededCurrencies — валюты, курсы которых нужны событиям: валюты сумм не в base и валюты-активы;
+// earliest — дата самого раннего события.
+func neededCurrencies(events []ledger.Event, cur convert.Currencies, base string) (needed map[string]bool, earliest time.Time) {
+	needed = make(map[string]bool)
 	for _, e := range events {
 		if earliest.IsZero() || e.Date.Before(earliest) {
 			earliest = e.Date
 		}
-		if e.Amount.Currency != l.base {
+		if e.Amount.Currency != base {
 			needed[e.Amount.Currency] = true
 		}
 		if code, ok := cur.ByAsset[e.AssetUID]; ok {
 			needed[code] = true
 		}
 	}
+	return needed, earliest
+}
+
+func (l *Loader) loadRates(ctx context.Context, cur convert.Currencies, events []ledger.Event) (*fx.Rates, error) {
+	needed, earliest := neededCurrencies(events, cur, l.base)
 	if len(needed) == 0 {
 		return fx.New(l.base, nil), nil
 	}
@@ -175,12 +198,12 @@ func (l *Loader) loadRates(ctx context.Context, cur convert.Currencies, events [
 			return nil, fmt.Errorf("no exchange instrument for currency %s", currency)
 		}
 
-		candles, err := l.client.GetCandles(ctx, instrument.UID, from, to, tinvest.CandleIntervalDay)
+		candles, err := l.readCandles(ctx, instrument.UID, from, to)
 		if err != nil {
 			return nil, fmt.Errorf("candles %s: %w", currency, err)
 		}
 
-		currencyPoints, err := convert.ToPoints(candles.Candles, instrument.Nominal)
+		currencyPoints, err := convert.ToPoints(candles, instrument.Nominal)
 		if err != nil {
 			return nil, fmt.Errorf("points %s: %w", currency, err)
 		}

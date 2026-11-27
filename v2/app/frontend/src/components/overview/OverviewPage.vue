@@ -8,6 +8,7 @@ import PortfolioCharts from './PortfolioCharts.vue'
 import type {ChartMode} from './chartMode'
 import PositionsTable from './PositionsTable.vue'
 import MoreMetrics from './MoreMetrics.vue'
+import {dataVersion, errorText} from '../../data'
 
 // Счета и период выбираются в шапке. null — счета ещё не загружены, выбора пока нет.
 const props = defineProps<{accountIDs: string[] | null; period: string}>()
@@ -29,14 +30,20 @@ const charts = ref<Charts | null>(null)
 const chartsError = ref('')
 
 // Ответы могут прийти не по порядку, если выбор меняют быстро: показываем только последний запрос.
+// dataVersion в источниках — запросы повторяются, когда Go собрал новый снимок данных.
 let request = 0
 let chartsRequest = 0
+
+// Пока Go обновляет данные, окно показывает старые цифры: сброс в «Загружаю…» — только при смене счетов или периода.
+function changedChoice(now: unknown[], old: unknown[] | undefined): boolean {
+  return !old || now[0] !== old[0] || now[1] !== old[1]
+}
 let overviewRequest = 0
 
-watch([() => props.accountIDs, () => props.period], async ([ids, p]) => {
+watch([() => props.accountIDs, () => props.period, dataVersion], async ([ids, p], old) => {
   if (ids === null) return
   const current = ++overviewRequest
-  overview.value = null
+  if (changedChoice([ids, p], old)) overview.value = null
   overviewError.value = ''
   try {
     const result = await PortfolioService.Overview(ids, p)
@@ -45,33 +52,33 @@ watch([() => props.accountIDs, () => props.period], async ([ids, p]) => {
       emit('asOf', result.asOf)
     }
   } catch (e) {
-    if (current === overviewRequest) overviewError.value = e instanceof Error ? e.message : String(e)
+    if (current === overviewRequest) overviewError.value = errorText(e)
   }
 }, {immediate: true})
 
-watch([() => props.accountIDs, () => props.period], async ([ids, p]) => {
+watch([() => props.accountIDs, () => props.period, dataVersion], async ([ids, p], old) => {
   if (ids === null) return
   const current = ++chartsRequest
-  charts.value = null
+  if (changedChoice([ids, p], old)) charts.value = null
   chartsError.value = ''
   try {
     const result = await PortfolioService.Charts(ids, p, index)
     if (current === chartsRequest) charts.value = result
   } catch (e) {
-    if (current === chartsRequest) chartsError.value = e instanceof Error ? e.message : String(e)
+    if (current === chartsRequest) chartsError.value = errorText(e)
   }
 }, {immediate: true})
 
-watch([() => props.accountIDs, () => props.period], async ([ids, p]) => {
+watch([() => props.accountIDs, () => props.period, dataVersion], async ([ids, p], old) => {
   if (ids === null) return
   const current = ++request
-  performance.value = null
+  if (changedChoice([ids, p], old)) performance.value = null
   performanceError.value = ''
   try {
     const result = await PortfolioService.Performance(ids, p, index)
     if (current === request) performance.value = result
   } catch (e) {
-    if (current === request) performanceError.value = e instanceof Error ? e.message : String(e)
+    if (current === request) performanceError.value = errorText(e)
   }
 }, {immediate: true})
 </script>

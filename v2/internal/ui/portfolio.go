@@ -4,8 +4,6 @@ package ui
 import (
 	"context"
 	"fmt"
-	"log/slog"
-	"sync"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -35,45 +33,18 @@ type Account struct {
 	Closed bool   `json:"closed"`
 }
 
-type PortfolioService struct {
-	loader *load.Loader
-	base   string
-	logger *slog.Logger
-
-	// Временно, до базы данных: данные брокера грузятся один раз при первом вызове.
-	// mu не даёт двум вызовам при открытии окна грузить одновременно.
-	mu     sync.Mutex
-	loaded *loaded
-}
-
-// loaded — всё, что сервис загрузил у брокера.
-type loaded struct {
-	portfolio *load.Portfolio
-	market    *load.Market
-	indexes   map[string]series.Series // тикер индекса → значения по торговым дням
-	today     time.Time
-}
-
-// indexTickers — индексы, с которыми окно умеет сравнивать.
-var indexTickers = []string{"MCFTR"}
-
-// NewPortfolioService — сервис портфеля для окна поверх загрузчика load.
-func NewPortfolioService(loader *load.Loader, base string, logger *slog.Logger) *PortfolioService {
-	return &PortfolioService{loader: loader, base: base, logger: logger}
-}
-
 // Overview — стоимость выбранных счетов на сегодня и прибыль за период: period — как в Performance.
 // Пустой список счетов — нули.
 func (s *PortfolioService) Overview(ctx context.Context, accountIDs []string, period string) (Overview, error) {
-	d, err := s.data(ctx)
+	d, err := s.snapshot()
 	if err != nil {
 		return Overview{}, err
 	}
-	from, err := periodStart(period, d.today, ledger.Filter(d.portfolio.Events, accountIDs))
+	from, err := periodStart(period, d.Today, ledger.Filter(d.Portfolio.Events, accountIDs))
 	if err != nil {
 		return Overview{}, err
 	}
-	return overview(d.portfolio, d.market, s.base, from, d.today, accountIDs, period == "all")
+	return overview(d.Portfolio, d.Market, s.base, from, d.Today, accountIDs, period == "all")
 }
 
 // overview — карточки по счетам accountIDs. Стоимость поправлена на необъяснённое расхождение
@@ -106,52 +77,11 @@ func overview(p *load.Portfolio, m *load.Market, base string, from, today time.T
 
 // Accounts — счета портфеля в порядке, как у брокера.
 func (s *PortfolioService) Accounts(ctx context.Context) ([]Account, error) {
-	d, err := s.data(ctx)
+	d, err := s.snapshot()
 	if err != nil {
 		return nil, err
 	}
-	return toAccounts(d.portfolio.Accounts), nil
-}
-
-// data — загруженные данные; при первом вызове грузит их: рынок и индексы — с первой операции
-// минус 30 дней по сегодня. Ошибка не запоминается: следующий вызов пробует загрузить снова.
-func (s *PortfolioService) data(ctx context.Context) (*loaded, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.loaded != nil {
-		return s.loaded, nil
-	}
-
-	start := time.Now()
-	today := series.Day(time.Now())
-	p, err := s.loader.Portfolio(ctx)
-	if err != nil {
-		return nil, err
-	}
-	from := today
-	if len(p.Events) > 0 {
-		from = series.Day(p.Events[0].Date)
-	}
-	from = from.AddDate(0, 0, -30)
-
-	m, err := s.loader.Market(ctx, p, from, time.Now())
-	if err != nil {
-		return nil, err
-	}
-	// Индекса может не быть у брокера: без него окно работает, сравнение с ним вернёт ошибку.
-	indexes := make(map[string]series.Series, len(indexTickers))
-	for _, ticker := range indexTickers {
-		index, err := s.loader.Index(ctx, ticker, from, time.Now())
-		if err != nil {
-			s.logger.Warn("index not loaded", "index", ticker, "error", err)
-			continue
-		}
-		indexes[ticker] = index
-	}
-
-	s.loaded = &loaded{portfolio: p, market: m, indexes: indexes, today: today}
-	s.logger.Info("data loaded", "duration", time.Since(start))
-	return s.loaded, nil
+	return toAccounts(d.Portfolio.Accounts), nil
 }
 
 func toAccounts(accounts []load.Account) []Account {

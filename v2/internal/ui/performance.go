@@ -28,15 +28,15 @@ type Performance struct {
 // Performance — TWR, MWR и сравнение с индексом по счетам accountIDs.
 // period: "1m", "3m", "6m", "12m", "5y" или "all" — с первой операции выбранных счетов.
 func (s *PortfolioService) Performance(ctx context.Context, accountIDs []string, period, index string) (Performance, error) {
-	d, err := s.data(ctx)
+	d, err := s.snapshot()
 	if err != nil {
 		return Performance{}, err
 	}
-	values, ok := d.indexes[index]
+	values, ok := d.Indexes[index]
 	if !ok {
 		return Performance{}, fmt.Errorf("index %s is not available from the broker", index)
 	}
-	return performance(d.portfolio, d.market, values, s.base, accountIDs, period, d.today)
+	return performance(d.Portfolio, d.Market, values, s.base, accountIDs, period, d.Today)
 }
 
 func performance(p *load.Portfolio, m *load.Market, index series.Series, base string, accountIDs []string, period string, today time.Time) (Performance, error) {

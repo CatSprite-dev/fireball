@@ -23,14 +23,18 @@ type Market struct {
 	Bonds  map[string]snapshot.Bond // номинал и НКД облигаций по дням — для перевода % в рубли
 }
 
-// Market — цены в базовой валюте и номиналы с НКД облигаций с from по to на все позиции портфеля.
-func (l *Loader) Market(ctx context.Context, p *Portfolio, from, to time.Time) (*Market, error) {
+// readMarket — цены в базовой валюте и номиналы с НКД облигаций с from по to на все позиции портфеля.
+func (l *Loader) readMarket(ctx context.Context, p *Portfolio, from, to time.Time) (*Market, error) {
 	start := time.Now()
 	positions := ledger.ByInstrument(p.Events, p.Currencies.ByAsset)
 	uidsByKey := uidsByKey(p.Events, p.Currencies.ByAsset)
 	tradePrices := ledger.TradePrices(p.Events, p.Currencies.ByAsset)
 
-	prices, err := l.loadPrices(ctx, positions, uidsByKey, tradePrices, p.Rates, from, to)
+	instruments, err := l.readInstruments(ctx)
+	if err != nil {
+		return nil, err
+	}
+	prices, err := l.loadPrices(ctx, positions, uidsByKey, tradePrices, p.Rates, instruments, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +71,7 @@ func uidsByKey(events []ledger.Event, currencyByAsset map[string]string) map[str
 	return result
 }
 
-func (l *Loader) loadPrices(ctx context.Context, positions map[string]*ledger.Flows, uidsByKey map[string][]string, tradePrices map[string]series.Series, rates *fx.Rates, from, to time.Time) (map[string]series.Series, error) {
+func (l *Loader) loadPrices(ctx context.Context, positions map[string]*ledger.Flows, uidsByKey map[string][]string, tradePrices map[string]series.Series, rates *fx.Rates, instruments map[string]tinvest.Instrument, from, to time.Time) (map[string]series.Series, error) {
 	prices := make(map[string]series.Series)
 	for key, f := range positions {
 		if f.Kind == ledger.InstrumentCurrency {
@@ -78,18 +82,21 @@ func (l *Loader) loadPrices(ctx context.Context, positions map[string]*ledger.Fl
 		}
 		var parts []series.Series
 		for _, uid := range uidsByKey[key] {
-			candles, err := l.client.GetCandles(ctx, uid, from, to, tinvest.CandleIntervalDay)
+			candles, err := l.readCandles(ctx, uid, from, to)
 			if err != nil {
+				return nil, err
+			}
+			if len(candles) == 0 {
 				continue
 			}
-			points, err := convert.ToPoints(candles.Candles, decimal.NewFromInt(1))
+			points, err := convert.ToPoints(candles, decimal.NewFromInt(1))
 			if err != nil {
 				return nil, fmt.Errorf("prices %s: %w", uid, err)
 			}
 			if f.Kind != ledger.InstrumentBond {
-				inst, err := l.client.GetInstrumentBy(ctx, tinvest.InstrumentIDUID, "", uid)
-				if err != nil {
-					return nil, fmt.Errorf("instrument %s: %w", uid, err)
+				inst, ok := instruments[uid]
+				if !ok {
+					return nil, fmt.Errorf("instrument %s: not in store", uid)
 				}
 				points, err = rates.Convert(points, strings.ToUpper(inst.Currency))
 				if err != nil {
@@ -111,8 +118,11 @@ func (l *Loader) loadBonds(ctx context.Context, positions map[string]*ledger.Flo
 		}
 		var nominals, nkds []series.Series
 		for _, uid := range uidsByKey[key] {
-			list, err := l.client.GetAccruedInterests(ctx, uid, from, to)
+			list, err := l.readAccrued(ctx, uid, from, to)
 			if err != nil {
+				return nil, err
+			}
+			if len(list) == 0 {
 				continue
 			}
 			nominal, nkd, err := convert.ToAccrued(list)

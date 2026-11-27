@@ -38,15 +38,15 @@ type Charts struct {
 
 // Charts — графики по счетам accountIDs за период period (как в Performance) против индекса index.
 func (s *PortfolioService) Charts(ctx context.Context, accountIDs []string, period, index string) (Charts, error) {
-	d, err := s.data(ctx)
+	d, err := s.snapshot()
 	if err != nil {
 		return Charts{}, err
 	}
-	values, ok := d.indexes[index]
+	values, ok := d.Indexes[index]
 	if !ok {
 		return Charts{}, fmt.Errorf("index %s is not available from the broker", index)
 	}
-	return charts(d.portfolio, d.market, values, s.base, accountIDs, period, d.today)
+	return charts(d.Portfolio, d.Market, values, s.base, accountIDs, period, d.Today)
 }
 
 // charts — ряды графиков. Всё, что про стоимость портфеля, считается от ряда с поправкой

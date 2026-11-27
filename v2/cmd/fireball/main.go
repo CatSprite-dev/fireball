@@ -45,9 +45,10 @@ func run(logger *slog.Logger) error {
 		}
 	}
 
+	// Без токена Sync не сработает и напишет Warn, а цифры посчитаются по базе.
 	token := os.Getenv("T_INVEST_TOKEN_ALL")
 	if token == "" {
-		return errors.New("T_INVEST_TOKEN_ALL environment variable is not set")
+		logger.Warn("T_INVEST_TOKEN_ALL is not set, using stored data only")
 	}
 	dbPath := os.Getenv("FIREBALL_DB")
 	if dbPath == "" {
@@ -70,25 +71,24 @@ func run(logger *slog.Logger) error {
 
 	loader := load.New(client, st, baseCurrency, logger)
 
-	p, err := loader.Portfolio(ctx)
+	// Тот же путь, что у окна: брокер → база, потом снимок из базы.
+	if err := loader.Sync(ctx); err != nil {
+		logger.Warn("sync failed, using stored data", "error", err)
+	}
+	data, err := loader.Read(ctx)
 	if err != nil {
 		return err
 	}
+	p, m := data.Portfolio, data.Market
+	index, ok := data.Indexes["MCFTR"]
+	if !ok {
+		return errors.New("MCFTR is not available from the broker")
+	}
 
-	to := series.Day(time.Now())
+	to := data.Today
 	from := to.AddDate(-1, 0, 0)
 	if slices.Contains(os.Args[1:], "all") {
 		from = series.Day(p.Events[0].Date)
-	}
-	loadFrom := from.AddDate(0, 0, -30)
-
-	m, err := loader.Market(ctx, p, loadFrom, time.Now())
-	if err != nil {
-		return err
-	}
-	index, err := loader.Index(ctx, "MCFTR", loadFrom, time.Now())
-	if err != nil {
-		return err
 	}
 
 	if err := checkTWR(p, m, index, nil, from, to); err != nil {
