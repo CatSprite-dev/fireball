@@ -4,7 +4,6 @@ package load
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -20,10 +19,6 @@ import (
 	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
 )
 
-var excludedAccountTypes = map[string]bool{
-	"ACCOUNT_TYPE_DFA": true,
-}
-
 type Loader struct {
 	client *tinvest.Client
 	st     *store.Store
@@ -31,7 +26,7 @@ type Loader struct {
 	logger *slog.Logger
 }
 
-// New — загрузчик с клиентом брокера, базовой валютой base и логгером.
+// New — загрузчик с клиентом брокера, базой, базовой валютой base и логгером.
 func New(client *tinvest.Client, store *store.Store, base string, logger *slog.Logger) *Loader {
 	return &Loader{client: client, st: store, base: base, logger: logger}
 }
@@ -52,30 +47,21 @@ type Portfolio struct {
 }
 
 // Portfolio — счета, операции, валюты и курсы; события книги уже в базовой валюте.
+// Счета берутся из базы; перед этим база обновляется у брокера, если он доступен.
 func (l *Loader) Portfolio(ctx context.Context) (*Portfolio, error) {
 	start := time.Now()
-	accounts, err := l.client.GetAccounts(ctx, tinvest.AccountStatusAll)
+
+	if err := l.syncAccounts(ctx); err != nil {
+		l.logger.Warn("sync accounts failed", "error", err)
+	}
+	accounts, err := l.readAccounts(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("get accounts: %w", err)
+		return nil, err
 	}
 
 	accounts = filterAccounts(accounts)
 	if len(accounts) == 0 {
 		return nil, errors.New("no supported accounts")
-	}
-
-	rows := []store.Account{}
-	for _, acc := range accounts {
-		raw, err := json.Marshal(acc)
-		if err != nil {
-			return nil, fmt.Errorf("marshal account %s: %w", acc.ID, err)
-		}
-		row := store.Account{ID: acc.ID, Raw: raw}
-		rows = append(rows, row)
-	}
-
-	if err := l.st.SaveAccounts(ctx, rows); err != nil {
-		return nil, fmt.Errorf("save accounts: %w", err)
 	}
 
 	data, err := l.loadAccounts(ctx, accounts)
@@ -109,17 +95,6 @@ func (l *Loader) Portfolio(ctx context.Context) (*Portfolio, error) {
 
 	l.logger.Info("loaded", "accounts", len(data), "events", len(events), "duration", time.Since(start))
 	return &Portfolio{Accounts: data, Events: events, Currencies: cur, Rates: rates}, nil
-}
-
-func filterAccounts(accounts []tinvest.Account) []tinvest.Account {
-	var supported []tinvest.Account
-	for _, acc := range accounts {
-		if excludedAccountTypes[acc.Type] {
-			continue
-		}
-		supported = append(supported, acc)
-	}
-	return supported
 }
 
 func (l *Loader) loadAccounts(ctx context.Context, accounts []tinvest.Account) ([]Account, error) {
