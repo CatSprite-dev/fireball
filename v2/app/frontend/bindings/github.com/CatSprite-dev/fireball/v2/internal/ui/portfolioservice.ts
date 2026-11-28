@@ -51,3 +51,10 @@ export function Performance(accountIDs: string[] | null, period: string, index: 
 export function Positions(accountIDs: string[] | null, period: string): $CancellablePromise<$models.PositionTable> {
     return $Call.ByID(1545985698, accountIDs, period);
 }
+
+/**
+ * Ready — собран ли снимок. До первого снимка окно не вызывает методы данных и ждёт EventDataUpdated.
+ */
+export function Ready(): $CancellablePromise<boolean> {
+    return $Call.ByID(1238607905);
+}

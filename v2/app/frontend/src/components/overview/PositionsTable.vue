@@ -44,7 +44,7 @@ const error = ref('')
 let request = 0
 
 watch([() => props.accountIDs, () => props.period, dataVersion], async ([ids, period], old) => {
-  if (ids === null) return
+  if (ids === null || dataVersion.value === 0) return
   const current = ++request
   // Пока Go обновляет данные, таблица показывает старые строки: сброс — только при смене счетов или периода.
   if (!old || ids !== old[0] || period !== old[1]) table.value = null

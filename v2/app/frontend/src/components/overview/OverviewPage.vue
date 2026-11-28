@@ -30,7 +30,7 @@ const charts = ref<Charts | null>(null)
 const chartsError = ref('')
 
 // Ответы могут прийти не по порядку, если выбор меняют быстро: показываем только последний запрос.
-// dataVersion в источниках — запросы повторяются, когда Go собрал новый снимок данных.
+// dataVersion в источниках — запросы повторяются, когда Go собрал новый снимок данных; 0 — снимка ещё нет.
 let request = 0
 let chartsRequest = 0
 
@@ -41,7 +41,7 @@ function changedChoice(now: unknown[], old: unknown[] | undefined): boolean {
 let overviewRequest = 0
 
 watch([() => props.accountIDs, () => props.period, dataVersion], async ([ids, p], old) => {
-  if (ids === null) return
+  if (ids === null || dataVersion.value === 0) return
   const current = ++overviewRequest
   if (changedChoice([ids, p], old)) overview.value = null
   overviewError.value = ''
@@ -57,7 +57,7 @@ watch([() => props.accountIDs, () => props.period, dataVersion], async ([ids, p]
 }, {immediate: true})
 
 watch([() => props.accountIDs, () => props.period, dataVersion], async ([ids, p], old) => {
-  if (ids === null) return
+  if (ids === null || dataVersion.value === 0) return
   const current = ++chartsRequest
   if (changedChoice([ids, p], old)) charts.value = null
   chartsError.value = ''
@@ -70,7 +70,7 @@ watch([() => props.accountIDs, () => props.period, dataVersion], async ([ids, p]
 }, {immediate: true})
 
 watch([() => props.accountIDs, () => props.period, dataVersion], async ([ids, p], old) => {
-  if (ids === null) return
+  if (ids === null || dataVersion.value === 0) return
   const current = ++request
   if (changedChoice([ids, p], old)) performance.value = null
   performanceError.value = ''

@@ -24,6 +24,7 @@ function allOpen() {
 // Счета запрашиваются при открытии и после каждого нового снимка данных. Выбор сохраняется:
 // отмеченные счета, которые остались, остаются отмеченными; при первой загрузке — все открытые.
 async function load() {
+  if (dataVersion.value === 0) return
   try {
     const fresh = (await PortfolioService.Accounts()) ?? []
     const first = accounts.value.length === 0

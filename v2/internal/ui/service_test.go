@@ -56,11 +56,17 @@ func TestServiceRefresh(t *testing.T) {
 		return result
 	}
 
+	if s.Ready() {
+		t.Fatal("до refresh: Ready = true")
+	}
 	if _, err := s.Accounts(ctx); !errors.Is(err, ErrNotReady) {
 		t.Fatalf("до refresh: err = %v, want ErrNotReady", err)
 	}
 
 	s.refresh(ctx)
+	if !s.Ready() {
+		t.Fatal("после refresh: Ready = false")
+	}
 	if got := ids(); len(got) != 1 || got[0] != "a" || updates != 1 {
 		t.Fatalf("после refresh: счета %v, событий %d", got, updates)
 	}

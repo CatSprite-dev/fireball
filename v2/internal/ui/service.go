@@ -11,7 +11,8 @@ import (
 	"github.com/CatSprite-dev/fireball/v2/internal/load"
 )
 
-// ErrNotReady — снимка данных ещё нет: окно ждёт события EventDataUpdated.
+// ErrNotReady — снимка данных ещё нет. Окно до первого снимка методы данных не вызывает (см. Ready),
+// ошибка — страховка на случай, если вызов всё же пришёл раньше времени.
 var ErrNotReady = errors.New("data not ready")
 
 // EventDataUpdated — событие для окна: собран новый снимок, данные надо запросить заново.
@@ -71,6 +72,9 @@ func (s *PortfolioService) refresh(ctx context.Context) {
 	s.data.Store(d)
 	s.notify()
 }
+
+// Ready — собран ли снимок. До первого снимка окно не вызывает методы данных и ждёт EventDataUpdated.
+func (s *PortfolioService) Ready() bool { return s.data.Load() != nil }
 
 // snapshot — текущий снимок или ErrNotReady, если его ещё нет.
 func (s *PortfolioService) snapshot() (*load.Data, error) {
