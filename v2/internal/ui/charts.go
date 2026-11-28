@@ -10,6 +10,7 @@ import (
 	"github.com/CatSprite-dev/fireball/v2/internal/ledger"
 	"github.com/CatSprite-dev/fireball/v2/internal/load"
 	"github.com/CatSprite-dev/fireball/v2/internal/metrics"
+	"github.com/CatSprite-dev/fireball/v2/internal/pnl"
 	"github.com/CatSprite-dev/fireball/v2/internal/series"
 	"github.com/CatSprite-dev/fireball/v2/internal/snapshot"
 )
@@ -38,7 +39,7 @@ type Charts struct {
 
 // Charts — графики по счетам accountIDs за период period (как в Performance) против индекса index.
 func (s *PortfolioService) Charts(ctx context.Context, accountIDs []string, period, index string) (Charts, error) {
-	d, err := s.snapshot()
+	d, err := s.current()
 	if err != nil {
 		return Charts{}, err
 	}
@@ -46,22 +47,23 @@ func (s *PortfolioService) Charts(ctx context.Context, accountIDs []string, peri
 	if !ok {
 		return Charts{}, fmt.Errorf("index %s is not available from the broker", index)
 	}
-	return charts(d.Portfolio, d.Market, values, s.base, accountIDs, period, d.Today)
+	return charts(d, values, s.base, accountIDs, period)
 }
 
 // charts — ряды графиков. Всё, что про стоимость портфеля, считается от ряда с поправкой
-// на необъяснённое расхождение (dailyValues); после расчёта ничего не прибавляется.
-func charts(p *load.Portfolio, m *load.Market, index series.Series, base string, accountIDs []string, period string, today time.Time) (Charts, error) {
-	events := ledger.Filter(p.Events, accountIDs)
+// на необъяснённое расхождение (pnl.Values); после расчёта ничего не прибавляется.
+func charts(d *load.Data, index series.Series, base string, accountIDs []string, period string) (Charts, error) {
+	today := d.Today
+	events := ledger.Filter(d.Portfolio.Events, accountIDs)
 	from, err := periodStart(period, today, events)
 	if err != nil {
 		return Charts{}, err
 	}
-	rows, values, err := dailyValues(p, m, base, accountIDs, from, today)
+	rows, values, err := pnl.Values(input(d, base), accountIDs, from, today)
 	if err != nil {
 		return Charts{}, err
 	}
-	cmpFrom := compareStart(index, from)
+	cmpFrom := metrics.CompareStart(index, from)
 
 	var securityRows []snapshot.Row
 	for _, r := range rows {

@@ -1,10 +1,12 @@
 // Package load читает данные брокера из базы и синхронизирует базу с брокером.
-// В сеть ходит только Sync; Read собирает снимок для расчётов из базы.
+// В сеть ходит только Sync; Read собирает из базы данные для расчётов.
 package load
 
 import (
 	"log/slog"
 	"time"
+
+	"github.com/shopspring/decimal"
 
 	"github.com/CatSprite-dev/fireball/v2/internal/convert"
 	"github.com/CatSprite-dev/fireball/v2/internal/fx"
@@ -27,16 +29,17 @@ func New(client *tinvest.Client, store *store.Store, base string, logger *slog.L
 	return &Loader{client: client, st: store, base: base, logger: logger}
 }
 
-// IndexTickers — индексы, которые собираются в снимок и с которыми окно умеет сравнивать.
+// IndexTickers — индексы, которые собираются в данные и с которыми окно умеет сравнивать.
 var IndexTickers = []string{"MCFTR"}
 
-// Data — неизменяемый снимок всех данных для расчётов. После Read не меняется:
-// новый снимок собирается заново и подменяет старый целиком.
+// Data — неизменяемые данные для расчётов. После Read не меняются:
+// новые данные собираются заново и подменяют старые целиком.
 type Data struct {
-	Portfolio *Portfolio
-	Market    *Market
-	Indexes   map[string]series.Series // тикер индекса → значения по торговым дням; индекса может не быть
-	Today     time.Time                // день, на который собран снимок
+	Portfolio  *Portfolio
+	Market     *Market
+	Indexes    map[string]series.Series   // тикер индекса → значения по торговым дням; индекса может не быть
+	BrokerCash map[string]decimal.Decimal // ID счёта → деньги в базовой валюте у брокера; у закрытого 0
+	Today      time.Time                  // день, на который собраны данные
 }
 
 // Account — счёт с операциями и портфелем; у закрытого счёта портфеля нет.

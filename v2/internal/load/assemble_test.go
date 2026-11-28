@@ -99,3 +99,37 @@ func TestAssemble(t *testing.T) {
 		t.Errorf("assemble изменил книгу: %d событий, base %s", len(b.events), b.events[1].BaseAmount.Amount)
 	}
 }
+
+func TestBrokerCash(t *testing.T) {
+	rubles := func(units string, nano int32) tinvest.Position {
+		return tinvest.Position{InstrumentUID: "rub-uid", Quantity: tinvest.Quotation{Units: units, Nano: nano}}
+	}
+	cur := convert.Currencies{ByUID: map[string]string{"rub-uid": "RUB", "usd-uid": "USD"}}
+	accounts := []Account{
+		// открытый счёт: у брокера 1000 рублей и доллары — доллары не считаются.
+		{Account: tinvest.Account{ID: "open"}, Portfolio: &tinvest.Portfolio{Positions: []tinvest.Position{
+			rubles("1000", 0),
+			{InstrumentUID: "usd-uid", Quantity: tinvest.Quotation{Units: "5"}},
+		}}},
+		// закрытый счёт: портфеля нет — у брокера 0.
+		{Account: tinvest.Account{ID: "closed"}},
+		// у брокера 499.50.
+		{Account: tinvest.Account{ID: "piggy"}, Portfolio: &tinvest.Portfolio{Positions: []tinvest.Position{
+			rubles("499", 500_000_000),
+		}}},
+	}
+
+	got, err := brokerCash(accounts, cur, "RUB")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"open": "1000", "closed": "0", "piggy": "499.5"}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for id, w := range want {
+		if !got[id].Equal(decimal.RequireFromString(w)) {
+			t.Errorf("%s: got %s, want %s", id, got[id], w)
+		}
+	}
+}

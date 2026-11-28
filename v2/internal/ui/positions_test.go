@@ -6,7 +6,6 @@ import (
 
 	"github.com/shopspring/decimal"
 
-	"github.com/CatSprite-dev/fireball/v2/internal/convert"
 	"github.com/CatSprite-dev/fireball/v2/internal/ledger"
 	"github.com/CatSprite-dev/fireball/v2/internal/load"
 	"github.com/CatSprite-dev/fireball/v2/internal/money"
@@ -14,6 +13,8 @@ import (
 	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
 )
 
+// Тесты таблицы бумаг: строки, тикеры, доли и что итоги сходятся с карточками.
+// Сами числа прибыли проверяет pnl. Данных брокера здесь нет (nil): расхождения нет.
 func TestPositionTable(t *testing.T) {
 	msk := time.FixedZone("MSK", 3*60*60)
 	date := func(m time.Month, d int) time.Time { return time.Date(2026, m, d, 0, 0, 0, 0, time.UTC) }
@@ -66,7 +67,7 @@ func TestPositionTable(t *testing.T) {
 		},
 	}}
 
-	got, err := positionTable(p, m, "RUB", from, today, []string{"acc-1", "acc-2"}, false)
+	got, err := positionTable(data(p, m, nil, today), "RUB", from, []string{"acc-1", "acc-2"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,19 +108,15 @@ func TestPositionTable(t *testing.T) {
 		t.Errorf("totals: paper %s, realized %s, income %s, profit %s", got.TotalPaper, got.TotalRealized, got.TotalIncome, got.TotalProfit)
 	}
 	// итог «Зафиксировано» — то же, что «Зафиксированная» в карточке.
-	card, err := overview(p, m, "RUB", from, today, []string{"acc-1", "acc-2"}, false)
+	card, err := overview(data(p, m, nil, today), "RUB", from, []string{"acc-1", "acc-2"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if card.Realized != got.TotalRealized || card.Paper != got.TotalPaper || card.Income != got.TotalIncome {
 		t.Errorf("card parts %s / %s / %s, table %s / %s / %s", card.Paper, card.Realized, card.Income, got.TotalPaper, got.TotalRealized, got.TotalIncome)
 	}
-	_, change, err := summarize(p, m, "RUB", from, today, []string{"acc-1", "acc-2"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if profit := change.Value.Sub(change.Invested); !profit.Equal(decimal.RequireFromString("265")) {
-		t.Errorf("overview profit = %s, want 265", profit)
+	if card.Profit != got.TotalProfit {
+		t.Errorf("card profit %s, table %s", card.Profit, got.TotalProfit)
 	}
 }
 
@@ -167,7 +164,7 @@ func TestPositionTableClearing(t *testing.T) {
 		{"всё время", date(time.January, 10), true, "75.00"},
 	}
 	for _, c := range checks {
-		table, err := positionTable(p, m, "RUB", c.from, today, []string{"acc"}, c.allTime)
+		table, err := positionTable(data(p, m, nil, today), "RUB", c.from, []string{"acc"}, c.allTime)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
@@ -180,7 +177,7 @@ func TestPositionTableClearing(t *testing.T) {
 		if fut.Paper != "0.00" || fut.Realized != c.realized || fut.Income != "0.00" || fut.Profit != c.realized {
 			t.Errorf("%s: fut %+v, want realized = profit = %s", c.name, fut, c.realized)
 		}
-		card, err := overview(p, m, "RUB", c.from, today, []string{"acc"}, c.allTime)
+		card, err := overview(data(p, m, nil, today), "RUB", c.from, []string{"acc"}, c.allTime)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
@@ -219,14 +216,14 @@ func TestProfitFromRoundedParts(t *testing.T) {
 	}}
 	m := &load.Market{Prices: map[string]series.Series{"a": {{Date: date(2), Value: decimal.RequireFromString("100")}}}}
 
-	table, err := positionTable(p, m, "RUB", date(1), date(10), []string{"acc"}, false)
+	table, err := positionTable(data(p, m, nil, date(10)), "RUB", date(1), []string{"acc"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if table.AccountLevel != "-3375.01" || table.TotalRealized != "0.00" || table.TotalProfit != "-3375.01" {
 		t.Errorf("table: account level %s, realized %s, profit %s; want -3375.01, 0.00, -3375.01", table.AccountLevel, table.TotalRealized, table.TotalProfit)
 	}
-	card, err := overview(p, m, "RUB", date(1), date(10), []string{"acc"}, false)
+	card, err := overview(data(p, m, nil, date(10)), "RUB", date(1), []string{"acc"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +262,7 @@ func TestPositionTableClosedProfit(t *testing.T) {
 		at(ledger.KindBuy, "b", "-100", "1", date(3)),
 		at(ledger.KindSell, "b", "130", "1", date(4)),
 	}}
-	got, err := positionTable(p, m, "RUB", from, today, []string{"acc"}, false)
+	got, err := positionTable(data(p, m, nil, today), "RUB", from, []string{"acc"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,65 +272,12 @@ func TestPositionTableClosedProfit(t *testing.T) {
 
 	// без закрытых позиций — пусто.
 	p.Events = p.Events[:2]
-	got, err = positionTable(p, m, "RUB", from, today, []string{"acc"}, false)
+	got, err = positionTable(data(p, m, nil, today), "RUB", from, []string{"acc"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.ClosedProfit != "" {
 		t.Errorf("closed profit = %q, want empty", got.ClosedProfit)
-	}
-}
-
-func TestUnexplainedCash(t *testing.T) {
-	today := time.Date(2026, time.March, 10, 0, 0, 0, 0, time.UTC)
-	deposit := func(account, amount string) ledger.Event {
-		return ledger.Event{
-			AccountID:     account,
-			Date:          time.Date(2026, time.March, 2, 12, 0, 0, 0, time.UTC),
-			OperationKind: ledger.KindDeposit,
-			Amount:        money.Money{Amount: decimal.RequireFromString(amount), Currency: "RUB"},
-			BaseAmount:    money.Money{Amount: decimal.RequireFromString(amount), Currency: "RUB"},
-		}
-	}
-	rubles := func(units string, nano int32) tinvest.Position {
-		return tinvest.Position{InstrumentUID: "rub-uid", Quantity: tinvest.Quotation{Units: units, Nano: nano}}
-	}
-	p := &load.Portfolio{
-		Currencies: convert.Currencies{ByUID: map[string]string{"rub-uid": "RUB", "usd-uid": "USD"}},
-		Accounts: []load.Account{
-			// открытый счёт: у брокера 1000 рублей и доллары, у нас 1000 — расхождения нет, доллары не сравниваются.
-			{Account: tinvest.Account{ID: "open"}, Portfolio: &tinvest.Portfolio{Positions: []tinvest.Position{
-				rubles("1000", 0),
-				{InstrumentUID: "usd-uid", Quantity: tinvest.Quotation{Units: "5"}},
-			}}},
-			// закрытый счёт: портфеля нет, у брокера 0, а у нас осталось 820 — брокер не отдал операцию.
-			{Account: tinvest.Account{ID: "closed"}},
-			// открытый: у брокера 499.50, у нас 632.39 — расхождение −132.89.
-			{Account: tinvest.Account{ID: "piggy"}, Portfolio: &tinvest.Portfolio{Positions: []tinvest.Position{
-				rubles("499", 500_000_000),
-			}}},
-		},
-		Events: []ledger.Event{deposit("open", "1000"), deposit("closed", "820"), deposit("piggy", "632.39")},
-	}
-
-	checks := []struct {
-		name     string
-		accounts []string
-		want     string
-	}{
-		{"все счета", []string{"open", "closed", "piggy"}, "-952.89"},
-		{"только открытый без расхождения", []string{"open"}, "0"},
-		{"только закрытый", []string{"closed"}, "-820"},
-		{"ничего не выбрано", nil, "0"},
-	}
-	for _, c := range checks {
-		got, err := unexplainedCash(p, "RUB", today, c.accounts)
-		if err != nil {
-			t.Fatalf("%s: %v", c.name, err)
-		}
-		if !got.Equal(decimal.RequireFromString(c.want)) {
-			t.Errorf("%s: got %s, want %s", c.name, got, c.want)
-		}
 	}
 }
 
@@ -354,24 +298,12 @@ func TestUnexplainedInCardsAndTable(t *testing.T) {
 		}
 		return e
 	}
-	// portfolio — счёт, у которого брокер показывает brokerRubles рублей; у нас рублей 10000.
-	portfolio := func(brokerRubles string) *load.Portfolio {
-		return &load.Portfolio{
-			Currencies: convert.Currencies{ByUID: map[string]string{"rub-uid": "RUB"}},
-			Accounts: []load.Account{{
-				Account: tinvest.Account{ID: "acc"},
-				Portfolio: &tinvest.Portfolio{Positions: []tinvest.Position{
-					{InstrumentUID: "rub-uid", Quantity: tinvest.Quotation{Units: brokerRubles}},
-				}},
-			}},
-			Events: []ledger.Event{
-				// 10 января внесли 10000 и купили 10 шт. по 100; 5 марта внесли ещё 1000.
-				at(ledger.KindDeposit, "", "10000", "", date(time.January, 10)),
-				at(ledger.KindBuy, "a", "-1000", "10", date(time.January, 10)),
-				at(ledger.KindDeposit, "", "1000", "", date(time.March, 5)),
-			},
-		}
-	}
+	p := &load.Portfolio{Events: []ledger.Event{
+		// 10 января внесли 10000 и купили 10 шт. по 100; 5 марта внесли ещё 1000. Рублей у нас 10000.
+		at(ledger.KindDeposit, "", "10000", "", date(time.January, 10)),
+		at(ledger.KindBuy, "a", "-1000", "10", date(time.January, 10)),
+		at(ledger.KindDeposit, "", "1000", "", date(time.March, 5)),
+	}}
 	m := &load.Market{Prices: map[string]series.Series{
 		"a": {
 			{Date: date(time.January, 10), Value: decimal.RequireFromString("100")},
@@ -381,17 +313,20 @@ func TestUnexplainedInCardsAndTable(t *testing.T) {
 	}}
 	today := date(time.March, 10)
 	accounts := []string{"acc"}
+	broker := func(rubles string) *load.Data {
+		return data(p, m, map[string]decimal.Decimal{"acc": decimal.RequireFromString(rubles)}, today)
+	}
 
 	// у брокера на 100 рублей меньше: он не отдал в API операцию на 100 (например, налог).
-	withGap := portfolio("9900")
+	withGap := broker("9900")
 
 	t.Run("всё время", func(t *testing.T) {
 		from := date(time.January, 10)
-		card, err := overview(withGap, m, "RUB", from, today, accounts, true)
+		card, err := overview(withGap, "RUB", from, accounts, true)
 		if err != nil {
 			t.Fatal(err)
 		}
-		table, err := positionTable(withGap, m, "RUB", from, today, accounts, true)
+		table, err := positionTable(withGap, "RUB", from, accounts, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -421,15 +356,15 @@ func TestUnexplainedInCardsAndTable(t *testing.T) {
 
 	t.Run("период внутри — расхождение не задевает прибыль", func(t *testing.T) {
 		from := date(time.March, 1)
-		card, err := overview(withGap, m, "RUB", from, today, accounts, false)
+		card, err := overview(withGap, "RUB", from, accounts, false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		clean, err := overview(portfolio("10000"), m, "RUB", from, today, accounts, false)
+		clean, err := overview(broker("10000"), "RUB", from, accounts, false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		table, err := positionTable(withGap, m, "RUB", from, today, accounts, false)
+		table, err := positionTable(withGap, "RUB", from, accounts, false)
 		if err != nil {
 			t.Fatal(err)
 		}

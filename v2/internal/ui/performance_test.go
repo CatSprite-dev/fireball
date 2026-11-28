@@ -48,7 +48,7 @@ func TestPerformance(t *testing.T) {
 	// индекс начинается только через полгода: 1000 → 1100.
 	index := series.Series{pt(half, "1000"), pt(today, "1100")}
 
-	got, err := performance(p, m, index, "RUB", []string{"acc"}, "all", today)
+	got, err := performance(data(p, m, nil, today), index, "RUB", []string{"acc"}, "all")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,9 +16,9 @@ import (
 	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
 )
 
-// assemble собирает снимок из книги и уже прочитанных свечей и НКД (uid → записи брокера):
-// курсы валют, суммы событий в базовой валюте, ноги обмена, цены позиций, номиналы облигаций, индексы.
-// Без базы и сети; книгу не меняет.
+// assemble собирает данные для расчётов из книги и уже прочитанных свечей и НКД (uid → записи брокера):
+// курсы валют, суммы событий в базовой валюте, ноги обмена, цены позиций, номиналы облигаций, индексы,
+// деньги у брокера по счетам. Без базы и сети; книгу не меняет.
 func assemble(b *book, candles map[string][]tinvest.Candle, accrued map[string][]tinvest.AccruedInterest, base string, today time.Time) (*Data, error) {
 	events := slices.Clone(b.events)
 	rates, err := assembleRates(events, b.cur, candles, base)
@@ -41,7 +41,7 @@ func assemble(b *book, candles map[string][]tinvest.Candle, accrued map[string][
 		return nil, err
 	}
 
-	// Индекса может не быть у брокера: без него снимок собирается, сравнение с ним вернёт ошибку.
+	// Индекса может не быть у брокера: без него данные собираются, сравнение с ним вернёт ошибку.
 	indexes := make(map[string]series.Series, len(IndexTickers))
 	for _, ticker := range IndexTickers {
 		uid, ok := b.indexUIDs[ticker]
@@ -55,12 +55,41 @@ func assemble(b *book, candles map[string][]tinvest.Candle, accrued map[string][
 		indexes[ticker] = points
 	}
 
+	cash, err := brokerCash(b.accounts, b.cur, base)
+	if err != nil {
+		return nil, err
+	}
+
 	return &Data{
-		Portfolio: &Portfolio{Accounts: b.accounts, Events: events, Currencies: b.cur, Rates: rates},
-		Market:    &Market{Prices: prices, Bonds: bonds},
-		Indexes:   indexes,
-		Today:     today,
+		Portfolio:  &Portfolio{Accounts: b.accounts, Events: events, Currencies: b.cur, Rates: rates},
+		Market:     &Market{Prices: prices, Bonds: bonds},
+		Indexes:    indexes,
+		BrokerCash: cash,
+		Today:      today,
 	}, nil
+}
+
+// brokerCash — деньги в базовой валюте у брокера по счетам: позиции base в портфеле брокера.
+// У закрытого счёта портфеля нет — у брокера на нём 0.
+func brokerCash(accounts []Account, cur convert.Currencies, base string) (map[string]decimal.Decimal, error) {
+	result := make(map[string]decimal.Decimal, len(accounts))
+	for _, a := range accounts {
+		cash := decimal.Zero
+		if a.Portfolio != nil {
+			for _, pos := range a.Portfolio.Positions {
+				if cur.ByUID[pos.InstrumentUID] != base {
+					continue
+				}
+				quantity, err := convert.ToDecimal(pos.Quantity.Units, pos.Quantity.Nano)
+				if err != nil {
+					return nil, fmt.Errorf("account %s: %s position: %w", a.Account.ID, base, err)
+				}
+				cash = cash.Add(quantity)
+			}
+		}
+		result[a.Account.ID] = cash
+	}
+	return result, nil
 }
 
 // assembleRates — курсы нужных событиям валют по свечам их биржевых инструментов.

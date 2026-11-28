@@ -6,12 +6,10 @@ import (
 
 	"github.com/shopspring/decimal"
 
-	"github.com/CatSprite-dev/fireball/v2/internal/convert"
 	"github.com/CatSprite-dev/fireball/v2/internal/ledger"
 	"github.com/CatSprite-dev/fireball/v2/internal/load"
 	"github.com/CatSprite-dev/fireball/v2/internal/money"
 	"github.com/CatSprite-dev/fireball/v2/internal/series"
-	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
 )
 
 func TestCharts(t *testing.T) {
@@ -36,16 +34,13 @@ func TestCharts(t *testing.T) {
 		return series.Point{Date: day, Value: decimal.RequireFromString(v)}
 	}
 
+	cash := map[string]decimal.Decimal{
+		// у брокера 605 рублей, у нас 605 — расхождения нет.
+		"acc": decimal.RequireFromString("605"),
+		// закрытый ИИС: у брокера 0, у нас 820 — брокер не отдал налог при закрытии, расхождение −820.
+		"iis": decimal.Zero,
+	}
 	p := &load.Portfolio{
-		Currencies: convert.Currencies{ByUID: map[string]string{"rub-uid": "RUB"}},
-		Accounts: []load.Account{
-			// у брокера 605 рублей, у нас 605 — расхождения нет.
-			{Account: tinvest.Account{ID: "acc"}, Portfolio: &tinvest.Portfolio{Positions: []tinvest.Position{
-				{InstrumentUID: "rub-uid", Quantity: tinvest.Quotation{Units: "605"}},
-			}}},
-			// закрытый ИИС: у брокера 0, у нас 820 — брокер не отдал налог при закрытии, расхождение −820.
-			{Account: tinvest.Account{ID: "iis"}},
-		},
 		Events: []ledger.Event{
 			// в первый день внесли 1000 и купили 10 шт. по 100.
 			at("acc", ledger.KindDeposit, "", "1000", "", start),
@@ -65,21 +60,13 @@ func TestCharts(t *testing.T) {
 	index := series.Series{pt(half, "1000"), pt(today, "1050")}
 	accounts := []string{"acc", "iis"}
 
-	got, err := charts(p, m, index, "RUB", accounts, "all", today)
+	got, err := charts(data(p, m, cash, today), index, "RUB", accounts, "all")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	first := func(points []Point) Point { return points[0] }
 	last := func(points []Point) Point { return points[len(points)-1] }
-	on := func(points []Point, day time.Time) Point {
-		for _, p := range points {
-			if p.Date == day.Format(time.DateOnly) {
-				return p
-			}
-		}
-		return Point{}
-	}
 	checks := []struct {
 		name      string
 		got, want Point
@@ -90,12 +77,8 @@ func TestCharts(t *testing.T) {
 		{"twr конец", last(got.TWR), Point{today.Format(time.DateOnly), "10.00"}},
 		{"индекс начало", first(got.Index), Point{half.Format(time.DateOnly), "0.00"}},
 		{"индекс конец", last(got.Index), Point{today.Format(time.DateOnly), "5.00"}},
-		// стоимость: до закрытия ИИС поправки нет — 1000 + 1000.
+		// ряд стоимости с поправкой на расхождение считает pnl.Values (там его тест); здесь — что он дошёл до графика.
 		{"стоимость начало", first(got.Value), Point{start.Format(time.DateOnly), "2000.00"}},
-		{"стоимость накануне закрытия", on(got.Value, closing.AddDate(0, 0, -1)), Point{closing.AddDate(0, 0, -1).Format(time.DateOnly), "2000.00"}},
-		// с дня закрытия −820: 1000 + 820 − 820.
-		{"стоимость в день закрытия", on(got.Value, closing), Point{closing.Format(time.DateOnly), "1000.00"}},
-		{"стоимость конец", last(got.Value), Point{today.Format(time.DateOnly), "1210.00"}},
 		// тень по бумагам с полугода: бумаги 1100 → 1.1 пая индекса.
 		{"бумаги начало", first(got.ShadowTrades.Actual), Point{half.Format(time.DateOnly), "1100.00"}},
 		{"тень бумаг начало", first(got.ShadowTrades.Shadow), Point{half.Format(time.DateOnly), "1100.00"}},
@@ -120,20 +103,13 @@ func TestCharts(t *testing.T) {
 		t.Errorf("разница теней: по бумагам %s, по пополнениям %s, want 55.00", got.ShadowTrades.Diff, got.ShadowDeposits.Diff)
 	}
 
-	// поправка не уводит стоимость в минус.
-	for _, p := range got.Value {
-		if decimal.RequireFromString(p.Value).IsNegative() {
-			t.Errorf("стоимость %s: %s < 0", p.Date, p.Value)
-		}
-	}
-
 	// последние точки совпадают с карточками: стоимость и индекс — сами по себе,
 	// рост портфеля с дня сравнения — через «Против индекса».
-	perf, err := performance(p, m, index, "RUB", accounts, "all", today)
+	perf, err := performance(data(p, m, cash, today), index, "RUB", accounts, "all")
 	if err != nil {
 		t.Fatal(err)
 	}
-	card, err := overview(p, m, "RUB", start, today, accounts, true)
+	card, err := overview(data(p, m, cash, today), "RUB", start, accounts, true)
 	if err != nil {
 		t.Fatal(err)
 	}

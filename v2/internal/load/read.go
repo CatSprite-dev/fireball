@@ -8,7 +8,7 @@ import (
 	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
 )
 
-// Read собирает снимок только из базы, без запросов к брокеру: книга, окно истории
+// Read собирает данные только из базы, без запросов к брокеру: книга, окно истории
 // (с первой операции минус historyLead дней по сегодня), свечи и НКД нужных инструментов, assemble.
 func (l *Loader) Read(ctx context.Context) (*Data, error) {
 	start := time.Now()
