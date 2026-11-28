@@ -25,8 +25,10 @@ type Position struct {
 	Value     string `json:"value"`     // стоимость сегодня
 	Share     string `json:"share"`     // доля от стоимости всех выбранных счетов, %
 	Invested  string `json:"invested"`  // стоимость остатка на сегодня (по средней цене)
+	Paper     string `json:"paper"`     // изменение бумажной прибыли за период
+	Realized  string `json:"realized"`  // зафиксировано за период: сделки, комиссии, клиринг
 	Income    string `json:"income"`    // выплаты за период за вычетом налогов на них
-	Profit    string `json:"profit"`    // зафиксировано + изменение бумажной + выплаты + клиринг за период
+	Profit    string `json:"profit"`    // бумажная + зафиксировано + выплаты за период
 	ProfitPct string `json:"profitPct"` // пока пусто
 }
 
@@ -41,15 +43,22 @@ type PositionTable struct {
 	UnexplainedProfit string `json:"unexplainedProfit"`
 	// ClosedProfit — прибыль за период по закрытым позициям, она входит в итоги групп и таблицы; пусто, если 0.
 	ClosedProfit string `json:"closedProfit"`
-	TotalValue   string `json:"totalValue"`  // стоимость всех строк с расхождением; совпадает с карточкой «Стоимость»
-	TotalProfit  string `json:"totalProfit"` // прибыль всех строк и уровня счёта; совпадает с карточкой «Прибыль»
+	TotalValue   string `json:"totalValue"` // стоимость всех строк с расхождением; совпадает с карточкой «Стоимость»
+	// Итоги частей прибыли по всем строкам; совпадают с частями в карточке «Прибыль».
+	TotalPaper    string `json:"totalPaper"`
+	TotalRealized string `json:"totalRealized"`
+	TotalIncome   string `json:"totalIncome"`
+	TotalProfit   string `json:"totalProfit"` // прибыль всех строк и уровня счёта; совпадает с карточкой «Прибыль»
 }
 
-// GroupTotal — итог группы таблицы.
+// GroupTotal — итог группы таблицы; Paper + Realized + Income = Profit.
 type GroupTotal struct {
-	Kind   string `json:"kind"`
-	Value  string `json:"value"`
-	Profit string `json:"profit"`
+	Kind     string `json:"kind"`
+	Value    string `json:"value"`
+	Paper    string `json:"paper"`
+	Realized string `json:"realized"`
+	Income   string `json:"income"`
+	Profit   string `json:"profit"`
 }
 
 // Positions — таблица бумаг по счетам accountIDs за период period (как в Overview).
@@ -71,8 +80,24 @@ type position struct {
 	quantity decimal.Decimal
 	value    decimal.Decimal // стоимость сегодня
 	cost     decimal.Decimal // стоимость остатка сегодня
+	paper    decimal.Decimal // изменение бумажной за период
+	realized decimal.Decimal // зафиксировано за период: сделки, комиссии, клиринг
 	income   decimal.Decimal // выплаты за период
 	profit   decimal.Decimal // прибыль за период
+}
+
+// add прибавляет к итогу части прибыли позиции o.
+func (p *position) add(o *position) {
+	p.value = p.value.Add(o.value)
+	p.paper = p.paper.Add(o.paper)
+	p.realized = p.realized.Add(o.realized)
+	p.income = p.income.Add(o.income)
+	p.profit = p.profit.Add(o.profit)
+}
+
+// parts — бумажная + зафиксировано + выплаты; по тождеству равна прибыли.
+func (p *position) parts() decimal.Decimal {
+	return p.paper.Add(p.realized).Add(p.income)
 }
 
 // positionTable — позиции по счетам accountIDs: каждый счёт отдельно, строки с одним ключом складываются.
@@ -118,13 +143,13 @@ func positionTable(p *load.Portfolio, m *load.Market, base string, from, today t
 			if was == nil {
 				was = &ledger.Flows{}
 			}
+			paper := endValues[key].Sub(f.Cost).Sub(startValues[key].Sub(was.Cost))
+			realized := f.Realized.Add(f.Fees).Add(f.Clearing).Sub(was.Realized).Sub(was.Fees).Sub(was.Clearing)
 			income := f.Income.Add(f.Taxes).Sub(was.Income).Sub(was.Taxes)
+			pos.paper = pos.paper.Add(paper)
+			pos.realized = pos.realized.Add(realized)
 			pos.income = pos.income.Add(income)
-			pos.profit = pos.profit.
-				Add(f.Realized).Add(f.Fees).Sub(was.Realized).Sub(was.Fees).
-				Add(endValues[key].Sub(f.Cost)).Sub(startValues[key].Sub(was.Cost)).
-				Add(income).
-				Add(f.Clearing).Sub(was.Clearing)
+			pos.profit = pos.profit.Add(paper).Add(realized).Add(income)
 		}
 
 		cash := get(base, ledger.InstrumentCurrency)
@@ -142,11 +167,14 @@ func positionTable(p *load.Portfolio, m *load.Market, base string, from, today t
 		}
 	}
 
-	totalValue, totalProfit := decimal.Zero, accountLevel
-	for _, pos := range byKey {
-		totalValue = totalValue.Add(pos.value)
-		totalProfit = totalProfit.Add(pos.profit)
+	var total position
+	for key, pos := range byKey {
+		if !pos.parts().Equal(pos.profit) {
+			return PositionTable{}, fmt.Errorf("positions: %s: paper + realized + income %s, profit %s", key, pos.parts().StringFixed(2), pos.profit.StringFixed(2))
+		}
+		total.add(pos)
 	}
+	totalValue, totalProfit := total.value, total.profit.Add(accountLevel)
 	end, change, err := summarize(p, m, base, from, today, accountIDs)
 	if err != nil {
 		return PositionTable{}, err
@@ -157,6 +185,11 @@ func positionTable(p *load.Portfolio, m *load.Market, base string, from, today t
 	if profit := change.Value.Sub(change.Invested); !totalProfit.Equal(profit) {
 		return PositionTable{}, fmt.Errorf("positions: profit with account level %s, overview profit %s", totalProfit.StringFixed(2), profit.StringFixed(2))
 	}
+	if !total.paper.Equal(change.Paper) || !total.realized.Equal(change.Realized.Add(change.Clearing)) || !total.income.Equal(change.Income) {
+		return PositionTable{}, fmt.Errorf("positions: parts %s / %s / %s, overview parts %s / %s / %s",
+			total.paper.StringFixed(2), total.realized.StringFixed(2), total.income.StringFixed(2),
+			change.Paper.StringFixed(2), change.Realized.Add(change.Clearing).StringFixed(2), change.Income.StringFixed(2))
+	}
 
 	gap, err := unexplainedCash(p, base, today, accountIDs)
 	if err != nil {
@@ -164,11 +197,14 @@ func positionTable(p *load.Portfolio, m *load.Market, base string, from, today t
 	}
 	result := PositionTable{AccountLevel: accountLevel.StringFixed(2), Unexplained: gap.StringFixed(2)}
 	totalValue = totalValue.Add(gap)
+	// Прибыль итога — из округлённых частей, как в карточке: видимые части складываются в неё до копейки.
+	profitParts := []decimal.Decimal{total.paper, total.realized, total.income, accountLevel}
 	if allTime {
 		result.UnexplainedProfit = gap.StringFixed(2)
-		totalProfit = totalProfit.Add(gap)
+		profitParts = append(profitParts, gap)
 	}
-	result.TotalValue, result.TotalProfit = totalValue.StringFixed(2), totalProfit.StringFixed(2)
+	result.TotalValue, result.TotalProfit = totalValue.StringFixed(2), sumRounded(profitParts...).StringFixed(2)
+	result.TotalPaper, result.TotalRealized, result.TotalIncome = total.paper.StringFixed(2), total.realized.StringFixed(2), total.income.StringFixed(2)
 
 	groups := make(map[string]*position)
 	names := instrumentNames(p)
@@ -185,8 +221,10 @@ func positionTable(p *load.Portfolio, m *load.Market, base string, from, today t
 			Closed:    pos.quantity.IsZero(),
 			Value:     pos.value.StringFixed(2),
 			Invested:  pos.cost.StringFixed(2),
+			Paper:     pos.paper.StringFixed(2),
+			Realized:  pos.realized.StringFixed(2),
 			Income:    pos.income.StringFixed(2),
-			Profit:    pos.profit.StringFixed(2),
+			Profit:    sumRounded(pos.paper, pos.realized, pos.income).StringFixed(2),
 			ProfitPct: "",
 		}
 		if n, ok := names[key]; ok {
@@ -208,10 +246,17 @@ func positionTable(p *load.Portfolio, m *load.Market, base string, from, today t
 			g = &position{}
 			groups[row.Kind] = g
 		}
-		g.value, g.profit = g.value.Add(pos.value), g.profit.Add(pos.profit)
+		g.add(pos)
 	}
 	for kind, g := range groups {
-		result.Groups = append(result.Groups, GroupTotal{Kind: kind, Value: g.value.StringFixed(2), Profit: g.profit.StringFixed(2)})
+		result.Groups = append(result.Groups, GroupTotal{
+			Kind:     kind,
+			Value:    g.value.StringFixed(2),
+			Paper:    g.paper.StringFixed(2),
+			Realized: g.realized.StringFixed(2),
+			Income:   g.income.StringFixed(2),
+			Profit:   sumRounded(g.paper, g.realized, g.income).StringFixed(2),
+		})
 	}
 	if !closedProfit.IsZero() {
 		result.ClosedProfit = closedProfit.StringFixed(2)

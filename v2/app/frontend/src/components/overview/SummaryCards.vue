@@ -21,7 +21,7 @@ const parts = computed(() => {
   const o = props.overview
   if (!o) return []
   return [
-    {key: 'realized', title: 'Зафиксированная', value: o.realized, help: 'Прибыль по закрытым сделкам с комиссиями'},
+    {key: 'realized', title: 'Зафиксированная', value: o.realized, help: 'Продажи, погашения, комиссии и вариационная маржа: то, что уже не зависит от цены'},
     {key: 'paper', title: 'Бумажная', value: o.paper, help: 'Стоимость позиций минус их стоимость по средней цене'},
     {key: 'income', title: 'Выплаты', value: o.income, help: 'Дивиденды и купоны за вычетом налогов на них'},
   ].map(p => ({...p, tone: tone(p.value)}))

@@ -80,12 +80,13 @@ func TestPositionTable(t *testing.T) {
 	}
 
 	// бумага «a» на двух счетах: 5 + 10 = 15 шт. по 140 = 2100; остаток куплен за 500 + 1300 = 1800.
-	// прибыль: первый счёт 185, второй — бумажная 1400 − 1300 = 100; всего 285.
+	// прибыль: первый счёт 185 (зафикс. 150 + выплаты 35, бумажная за период 0: на начало 1200 − 1000,
+	// в конце 700 − 500), второй — бумажная 1400 − 1300 = 100; всего 100 + 150 + 35 = 285.
 	// стоимость всего: 2100 + рубли (14685 + 680) = 17465; доля 2100 / 17465 = 12.02%.
 	want := Position{
 		Key: "a", Ticker: "AAA", Name: "Акция А", Kind: "share",
 		Quantity: "15", Closed: false, Value: "2100.00", Share: "12.02",
-		Invested: "1800.00", Income: "35.00", Profit: "285.00", ProfitPct: "",
+		Invested: "1800.00", Paper: "100.00", Realized: "150.00", Income: "35.00", Profit: "285.00", ProfitPct: "",
 	}
 	if rows["a"] != want {
 		t.Errorf("a:\n got  %+v\n want %+v", rows["a"], want)
@@ -101,12 +102,136 @@ func TestPositionTable(t *testing.T) {
 	if got.AccountLevel != "-20.00" {
 		t.Errorf("account level = %s, want -20.00", got.AccountLevel)
 	}
+	// итоги частей: бумажная 100, зафиксировано 150, выплаты 35; с уровнем счёта — прибыль 265.
+	if got.TotalPaper != "100.00" || got.TotalRealized != "150.00" || got.TotalIncome != "35.00" || got.TotalProfit != "265.00" {
+		t.Errorf("totals: paper %s, realized %s, income %s, profit %s", got.TotalPaper, got.TotalRealized, got.TotalIncome, got.TotalProfit)
+	}
+	// итог «Зафиксировано» — то же, что «Зафиксированная» в карточке.
+	card, err := overview(p, m, "RUB", from, today, []string{"acc-1", "acc-2"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if card.Realized != got.TotalRealized || card.Paper != got.TotalPaper || card.Income != got.TotalIncome {
+		t.Errorf("card parts %s / %s / %s, table %s / %s / %s", card.Paper, card.Realized, card.Income, got.TotalPaper, got.TotalRealized, got.TotalIncome)
+	}
 	_, change, err := summarize(p, m, "RUB", from, today, []string{"acc-1", "acc-2"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if profit := change.Value.Sub(change.Invested); !profit.Equal(decimal.RequireFromString("265")) {
 		t.Errorf("overview profit = %s, want 265", profit)
+	}
+}
+
+func TestPositionTableClearing(t *testing.T) {
+	msk := time.FixedZone("MSK", 3*60*60)
+	date := func(m time.Month, d int) time.Time { return time.Date(2026, m, d, 0, 0, 0, 0, time.UTC) }
+	at := func(kind ledger.OperationKind, amount, qty string, day time.Time) ledger.Event {
+		e := ledger.Event{
+			AccountID:      "acc",
+			Date:           time.Date(day.Year(), day.Month(), day.Day(), 12, 0, 0, 0, msk),
+			OperationKind:  kind,
+			Amount:         money.Money{Amount: decimal.RequireFromString(amount), Currency: "RUB"},
+			BaseAmount:     money.Money{Amount: decimal.RequireFromString(amount), Currency: "RUB"},
+			InstrumentUID:  "fut-uid",
+			InstrumentKind: ledger.InstrumentFutures,
+		}
+		if qty != "" {
+			e.Quantity = decimal.RequireFromString(qty)
+		}
+		return e
+	}
+	deposit := at(ledger.KindDeposit, "1000", "", date(time.January, 10))
+	deposit.InstrumentUID, deposit.InstrumentKind = "", ""
+	// фьючерс: маржа +50 до периода и +30 в периоде, закрыт в периоде с комиссией 5.
+	p := &load.Portfolio{Events: []ledger.Event{
+		deposit,
+		at(ledger.KindBuy, "0", "1", date(time.January, 10)),
+		at(ledger.KindVariationMargin, "50", "", date(time.February, 2)),
+		at(ledger.KindVariationMargin, "30", "", date(time.March, 5)),
+		at(ledger.KindSell, "0", "1", date(time.March, 6)),
+		at(ledger.KindFee, "-5", "", date(time.March, 6)),
+	}}
+	m := &load.Market{}
+	today := date(time.March, 10)
+
+	checks := []struct {
+		name     string
+		from     time.Time
+		allTime  bool
+		realized string
+	}{
+		// за период: маржа 30 минус комиссия 5.
+		{"период", date(time.March, 1), false, "25.00"},
+		// за всё время: маржа 50 + 30 минус комиссия 5.
+		{"всё время", date(time.January, 10), true, "75.00"},
+	}
+	for _, c := range checks {
+		table, err := positionTable(p, m, "RUB", c.from, today, []string{"acc"}, c.allTime)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		var fut Position
+		for _, r := range table.Positions {
+			if r.Key == "fut-uid" {
+				fut = r
+			}
+		}
+		if fut.Paper != "0.00" || fut.Realized != c.realized || fut.Income != "0.00" || fut.Profit != c.realized {
+			t.Errorf("%s: fut %+v, want realized = profit = %s", c.name, fut, c.realized)
+		}
+		card, err := overview(p, m, "RUB", c.from, today, []string{"acc"}, c.allTime)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if card.Realized != c.realized || table.TotalRealized != card.Realized {
+			t.Errorf("%s: card realized %s, table %s, want %s", c.name, card.Realized, table.TotalRealized, c.realized)
+		}
+	}
+}
+
+func TestProfitFromRoundedParts(t *testing.T) {
+	msk := time.FixedZone("MSK", 3*60*60)
+	date := func(d int) time.Time { return time.Date(2026, time.March, d, 0, 0, 0, 0, time.UTC) }
+	at := func(kind ledger.OperationKind, asset, amount, qty string, day time.Time) ledger.Event {
+		e := ledger.Event{
+			AccountID:     "acc",
+			Date:          time.Date(day.Year(), day.Month(), day.Day(), 12, 0, 0, 0, msk),
+			OperationKind: kind,
+			Amount:        money.Money{Amount: decimal.RequireFromString(amount), Currency: "RUB"},
+			BaseAmount:    money.Money{Amount: decimal.RequireFromString(amount), Currency: "RUB"},
+		}
+		if asset != "" {
+			e.AssetUID, e.InstrumentUID, e.InstrumentKind = asset, asset+"-uid", ledger.InstrumentShare
+		}
+		if qty != "" {
+			e.Quantity = decimal.RequireFromString(qty)
+		}
+		return e
+	}
+	// комиссия без бумаги −3375.006 показывается как −3375.01, возврат комиссии по бумаге 0.004 — как 0.00.
+	// Точная прибыль −3375.002 округлилась бы до −3375.00 и разошлась бы с видимыми частями на копейку.
+	p := &load.Portfolio{Events: []ledger.Event{
+		at(ledger.KindDeposit, "", "5000", "", date(2)),
+		at(ledger.KindBuy, "a", "-100", "1", date(2)),
+		at(ledger.KindFee, "a", "0.004", "", date(3)),
+		at(ledger.KindFee, "", "-3375.006", "", date(4)),
+	}}
+	m := &load.Market{Prices: map[string]series.Series{"a": {{Date: date(2), Value: decimal.RequireFromString("100")}}}}
+
+	table, err := positionTable(p, m, "RUB", date(1), date(10), []string{"acc"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if table.AccountLevel != "-3375.01" || table.TotalRealized != "0.00" || table.TotalProfit != "-3375.01" {
+		t.Errorf("table: account level %s, realized %s, profit %s; want -3375.01, 0.00, -3375.01", table.AccountLevel, table.TotalRealized, table.TotalProfit)
+	}
+	card, err := overview(p, m, "RUB", date(1), date(10), []string{"acc"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if card.Profit != table.TotalProfit {
+		t.Errorf("card profit %s, table %s", card.Profit, table.TotalProfit)
 	}
 }
 
@@ -283,13 +408,13 @@ func TestUnexplainedInCardsAndTable(t *testing.T) {
 			t.Errorf("table totals %s / %s, card %s / %s", table.TotalValue, table.TotalProfit, card.Value, card.Profit)
 		}
 
-		// группы: акции — 1400 и прибыль 400, валюта — рубли 10000 без прибыли.
+		// группы: акции — 1400 и прибыль 400 (вся бумажная), валюта — рубли 10000 без прибыли.
 		groups := make(map[string]GroupTotal)
 		for _, g := range table.Groups {
 			groups[g.Kind] = g
 		}
-		if groups["share"] != (GroupTotal{Kind: "share", Value: "1400.00", Profit: "400.00"}) ||
-			groups["currency"] != (GroupTotal{Kind: "currency", Value: "10000.00", Profit: "0.00"}) {
+		if groups["share"] != (GroupTotal{Kind: "share", Value: "1400.00", Paper: "400.00", Realized: "0.00", Income: "0.00", Profit: "400.00"}) ||
+			groups["currency"] != (GroupTotal{Kind: "currency", Value: "10000.00", Paper: "0.00", Realized: "0.00", Income: "0.00", Profit: "0.00"}) {
 			t.Errorf("groups = %+v", table.Groups)
 		}
 	})

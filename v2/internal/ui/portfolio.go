@@ -21,7 +21,7 @@ type Overview struct {
 	AsOf     string `json:"asOf"`     // день оценки, "2006-01-02"
 	Invested string `json:"invested"` // пополнения минус выводы за период
 	Profit   string `json:"profit"`   // стоимость сегодня минус стоимость накануне периода минус вложено за период
-	Realized string `json:"realized"` // зафиксированная прибыль по сделкам с комиссиями
+	Realized string `json:"realized"` // зафиксированная прибыль: сделки с комиссиями и клиринг (вариационная маржа, экспирация)
 	Paper    string `json:"paper"`    // бумажная прибыль: стоимость позиций минус их стоимость остатка
 	Income   string `json:"income"`   // выплаты за вычетом налогов на них
 }
@@ -60,16 +60,16 @@ func overview(p *load.Portfolio, m *load.Market, base string, from, today time.T
 		return Overview{}, err
 	}
 
-	profit := change.Value.Sub(change.Invested)
+	parts := []decimal.Decimal{change.Paper, change.Realized.Add(change.Clearing), change.Income, change.Account}
 	if allTime {
-		profit = profit.Add(gap)
+		parts = append(parts, gap)
 	}
 	return Overview{
 		Value:    end.Value.Add(gap).StringFixed(2),
 		AsOf:     today.Format(time.DateOnly),
 		Invested: change.Invested.StringFixed(2),
-		Profit:   profit.StringFixed(2),
-		Realized: change.Realized.StringFixed(2),
+		Profit:   sumRounded(parts...).StringFixed(2),
+		Realized: change.Realized.Add(change.Clearing).StringFixed(2),
 		Paper:    change.Paper.StringFixed(2),
 		Income:   change.Income.StringFixed(2),
 	}, nil
@@ -178,6 +178,16 @@ func summarizeAt(p *load.Portfolio, m *load.Market, base string, events []ledger
 		return summary{}, fmt.Errorf("account %s: summary on %s: profit parts %s, profit %s", accountID, day.Format(time.DateOnly), parts.StringFixed(2), profit.StringFixed(2))
 	}
 	return sum, nil
+}
+
+// sumRounded — сумма частей, каждая округлена до копеек. Так прибыль в окне равна сумме частей,
+// которые окно показывает, а не расходится с ней на копейку из-за округления.
+func sumRounded(parts ...decimal.Decimal) decimal.Decimal {
+	sum := decimal.Zero
+	for _, p := range parts {
+		sum = sum.Add(p.Round(2))
+	}
+	return sum
 }
 
 // parts — сумма частей прибыли; по тождеству равна Value − Invested.

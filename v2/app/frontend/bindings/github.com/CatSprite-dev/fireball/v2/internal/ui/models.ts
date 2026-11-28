@@ -41,11 +41,14 @@ export interface Charts {
 }
 
 /**
- * GroupTotal — итог группы таблицы.
+ * GroupTotal — итог группы таблицы; Paper + Realized + Income = Profit.
  */
 export interface GroupTotal {
     "kind": string;
     "value": string;
+    "paper": string;
+    "realized": string;
+    "income": string;
     "profit": string;
 }
 
@@ -74,7 +77,7 @@ export interface Overview {
     "profit": string;
 
     /**
-     * зафиксированная прибыль по сделкам с комиссиями
+     * зафиксированная прибыль: сделки с комиссиями и клиринг (вариационная маржа, экспирация)
      */
     "realized": string;
 
@@ -186,12 +189,22 @@ export interface Position {
     "invested": string;
 
     /**
+     * изменение бумажной прибыли за период
+     */
+    "paper": string;
+
+    /**
+     * зафиксировано за период: сделки, комиссии, клиринг
+     */
+    "realized": string;
+
+    /**
      * выплаты за период за вычетом налогов на них
      */
     "income": string;
 
     /**
-     * зафиксировано + изменение бумажной + выплаты + клиринг за период
+     * бумажная + зафиксировано + выплаты за период
      */
     "profit": string;
 
@@ -237,6 +250,13 @@ export interface PositionTable {
      * стоимость всех строк с расхождением; совпадает с карточкой «Стоимость»
      */
     "totalValue": string;
+
+    /**
+     * Итоги частей прибыли по всем строкам; совпадают с частями в карточке «Прибыль».
+     */
+    "totalPaper": string;
+    "totalRealized": string;
+    "totalIncome": string;
 
     /**
      * прибыль всех строк и уровня счёта; совпадает с карточкой «Прибыль»

@@ -3,12 +3,12 @@ import {computed, reactive, ref, watch} from 'vue'
 import {PortfolioService} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
 import type {Position, PositionTable} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
 import HelpMark from '../HelpMark.vue'
-import {rub, signedPercent, signedRub, tone} from '../../format'
+import {rub, signedRub, tone} from '../../format'
 import {dataVersion, errorText} from '../../data'
 
 const props = defineProps<{accountIDs: string[] | null; period: string}>()
 
-type ColumnKey = 'ticker' | 'quantity' | 'value' | 'invested' | 'income' | 'profit' | 'profitPct' | 'share'
+type ColumnKey = 'ticker' | 'quantity' | 'value' | 'invested' | 'paper' | 'realized' | 'income' | 'profit' | 'share'
 type Column = {key: ColumnKey; title: string; tip: string}
 
 const columns: Column[] = [
@@ -16,9 +16,10 @@ const columns: Column[] = [
   {key: 'quantity', title: 'Кол-во', tip: 'Количество на сегодня'},
   {key: 'value', title: 'Стоимость, ₽', tip: 'Рыночная стоимость сегодня'},
   {key: 'invested', title: 'Вложено, ₽', tip: 'Стоимость остатка по средней цене'},
+  {key: 'paper', title: 'Бумажная, ₽', tip: 'Бумажная — изменение за период по тому, что держите сейчас'},
+  {key: 'realized', title: 'Зафиксировано, ₽', tip: 'Зафиксировано — продажи, погашения, комиссии и вариационная маржа: то, что уже не зависит от цены'},
   {key: 'income', title: 'Выплаты, ₽', tip: 'Дивиденды и купоны за период за вычетом налогов на них'},
-  {key: 'profit', title: 'Прибыль, ₽', tip: 'Зафиксированная + изменение бумажной + выплаты за период'},
-  {key: 'profitPct', title: 'Прибыль, %', tip: 'Пока не считается'},
+  {key: 'profit', title: 'Прибыль, ₽', tip: 'Бумажная + зафиксировано + выплаты за период'},
   {key: 'share', title: 'Доля', tip: 'Доля в стоимости выбранных счетов'},
 ]
 
@@ -92,12 +93,20 @@ const visible = computed(() =>
 // Итоги групп и всей таблицы считает Go: окно деньги не складывает.
 // Итог группы — по всем её позициям, вместе с закрытыми, даже когда они скрыты.
 const grouped = computed(() => {
-  if (noGroups.value) return [{kind: 'all', title: '', rows: visible.value, value: '', profit: ''}]
+  if (noGroups.value) return [{kind: 'all', title: '', rows: visible.value, value: '', paper: '', realized: '', income: '', profit: ''}]
   return groups
     .map(g => {
       const total = table.value?.groups?.find(t => t.kind === g.kind)
       const rows = visible.value.filter(p => p.kind === g.kind)
-      return {...g, rows, value: total?.value ?? '', profit: total?.profit ?? ''}
+      return {
+        ...g,
+        rows,
+        value: total?.value ?? '',
+        paper: total?.paper ?? '',
+        realized: total?.realized ?? '',
+        income: total?.income ?? '',
+        profit: total?.profit ?? '',
+      }
     })
     .filter(g => g.rows.length > 0)
 })
@@ -149,9 +158,10 @@ function shareWidth(s: string): string {
             <td></td>
             <td class="num">{{ rub(g.value) }}</td>
             <td></td>
-            <td></td>
+            <td class="num" :class="tone(g.paper)">{{ signedRub(g.paper) }}</td>
+            <td class="num" :class="tone(g.realized)">{{ signedRub(g.realized) }}</td>
+            <td class="num">{{ rub(g.income) }}</td>
             <td class="num" :class="tone(g.profit)">{{ signedRub(g.profit) }}</td>
-            <td></td>
             <td></td>
           </tr>
           <template v-if="noGroups || open[g.kind]">
@@ -163,9 +173,10 @@ function shareWidth(s: string): string {
               <td class="num muted">{{ count(p.quantity) }}</td>
               <td class="num strong">{{ rub(p.value) }}</td>
               <td class="num muted">{{ rub(p.invested) }}</td>
+              <td class="num" :class="tone(p.paper)">{{ signedRub(p.paper) }}</td>
+              <td class="num" :class="tone(p.realized)">{{ signedRub(p.realized) }}</td>
               <td class="num" :class="{muted: Number(p.income) === 0}">{{ rub(p.income) }}</td>
               <td class="num strong" :class="tone(p.profit)">{{ signedRub(p.profit) }}</td>
-              <td class="num" :class="tone(p.profitPct)">{{ p.profitPct ? signedPercent(p.profitPct) : '—' }}</td>
               <td class="num">
                 <span class="share">
                   <span>{{ p.share ? `${rub(p.share)}%` : '—' }}</span>
@@ -181,9 +192,9 @@ function shareWidth(s: string): string {
             <th scope="rowgroup" :colspan="columns.length">На уровне счёта</th>
           </tr>
           <tr class="dashed">
-            <td colspan="5">Комиссии и налоги без бумаги</td>
+            <td colspan="7">Комиссии и налоги без бумаги</td>
             <td class="num muted">{{ signedRub(table.accountLevel) }}</td>
-            <td colspan="2"></td>
+            <td></td>
           </tr>
           <tr class="dashed">
             <td colspan="2">
@@ -191,9 +202,9 @@ function shareWidth(s: string): string {
               <span v-if="Number(table.unexplained) === 0" class="badge">Сходится</span>
             </td>
             <td class="num muted">{{ signedRub(table.unexplained) }}</td>
-            <td colspan="2"></td>
+            <td colspan="4"></td>
             <td class="num muted">{{ table.unexplainedProfit ? signedRub(table.unexplainedProfit) : '—' }}</td>
-            <td colspan="2"></td>
+            <td></td>
           </tr>
         </tbody>
 
@@ -203,9 +214,11 @@ function shareWidth(s: string): string {
             <td></td>
             <td class="num">{{ rub(table.totalValue) }}</td>
             <td></td>
-            <td></td>
+            <td class="num" :class="tone(table.totalPaper)">{{ signedRub(table.totalPaper) }}</td>
+            <td class="num" :class="tone(table.totalRealized)">{{ signedRub(table.totalRealized) }}</td>
+            <td class="num">{{ rub(table.totalIncome) }}</td>
             <td class="num" :class="tone(table.totalProfit)">{{ signedRub(table.totalProfit) }}</td>
-            <td colspan="2"></td>
+            <td></td>
           </tr>
           <!-- Закрытые позиции скрыты, но их прибыль уже в итогах групп и таблицы: говорим, сколько. -->
           <tr v-if="!showClosed && table.closedProfit" class="footnote">
