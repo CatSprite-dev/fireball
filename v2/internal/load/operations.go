@@ -59,8 +59,8 @@ func (l *Loader) syncOperations(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// storedOperations — операции всех поддерживаемых счетов из базы.
-func (l *Loader) storedOperations(ctx context.Context) ([]tinvest.Operation, error) {
+// readAllOperations — операции всех поддерживаемых счетов из базы.
+func (l *Loader) readAllOperations(ctx context.Context) ([]tinvest.Operation, error) {
 	accounts, err := l.readAccounts(ctx)
 	if err != nil {
 		return nil, err

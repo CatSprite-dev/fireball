@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/CatSprite-dev/fireball/v2/internal/store"
@@ -108,7 +107,7 @@ func (l *Loader) missingInstruments(ctx context.Context, now time.Time) ([]strin
 		}
 	}
 
-	ops, err := l.storedOperations(ctx)
+	ops, err := l.readAllOperations(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -128,15 +127,6 @@ func (l *Loader) missingInstruments(ctx context.Context, now time.Time) ([]strin
 	}
 	slices.Sort(missing)
 	return missing, nil
-}
-
-// isNotFound — брокер ответил, что инструмента нет (код T-Invest 50002).
-func isNotFound(err error) bool {
-	var apiErr *tinvest.APIError
-	if !errors.As(err, &apiErr) {
-		return false
-	}
-	return apiErr.Code == "50002" || strings.Contains(strings.ToLower(apiErr.Message), "not found")
 }
 
 // readCurrencies читает справочник валют из базы.
@@ -179,4 +169,30 @@ func readInstrumentsOf[T any](ctx context.Context, st *store.Store, kind string)
 		result = append(result, item)
 	}
 	return result, nil
+}
+
+// readIndexUIDs — uid индексов IndexTickers по индикативам из базы: тикер → uid.
+func (l *Loader) readIndexUIDs(ctx context.Context) (map[string]string, error) {
+	indicatives, err := l.readIndicatives(ctx)
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[string]string, len(IndexTickers))
+	for _, ticker := range IndexTickers {
+		if uid := indexUID(indicatives, ticker); uid != "" {
+			result[ticker] = uid
+		}
+	}
+	return result, nil
+}
+
+// indexUID — uid индикатива с тикером ticker; пусто, если такого нет.
+func indexUID(indicatives []tinvest.Indicative, ticker string) string {
+	var uid string
+	for _, ind := range indicatives {
+		if ind.Ticker == ticker {
+			uid = ind.UID
+		}
+	}
+	return uid
 }

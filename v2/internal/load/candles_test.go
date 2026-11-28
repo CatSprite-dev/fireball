@@ -11,7 +11,7 @@ import (
 	"github.com/CatSprite-dev/fireball/v2/internal/money"
 )
 
-func TestCandleRequests(t *testing.T) {
+func TestCandleUIDsAndRequests(t *testing.T) {
 	day := func(m time.Month, d int) time.Time { return time.Date(2026, m, d, 0, 0, 0, 0, time.UTC) }
 	event := func(kind ledger.OperationKind, date time.Time, currency string) ledger.Event {
 		return ledger.Event{
@@ -37,10 +37,16 @@ func TestCandleRequests(t *testing.T) {
 	// бумагу «a» уже качали по 10 апреля, остальное — ни разу.
 	syncedTo := map[string]time.Time{"a-new": day(time.April, 10)}
 
-	got := candleRequests(events, cur, "RUB", []string{"mcftr"}, syncedTo)
+	b := &book{events: events, cur: cur, indexUIDs: map[string]string{"MCFTR": "mcftr"}}
 
-	// первая операция 2 марта: новое качается с 2 марта минус 45 дней; a-new — с 9 апреля.
+	// первая операция 2 марта: новое качается с 2 марта минус historyLead дней; a-new — с 9 апреля.
 	// EUR не нужна — её нет в событиях.
+	first := b.firstDay()
+	if !first.Equal(day(time.March, 2)) {
+		t.Fatalf("firstDay = %s, want 2026-03-02", first.Format(time.DateOnly))
+	}
+	got := candleRequests(b.candleUIDs("RUB"), first.AddDate(0, 0, -historyLead), syncedTo)
+
 	start := day(time.January, 16)
 	want := []candleRequest{
 		{UID: "a-new", From: day(time.April, 9)},
@@ -57,7 +63,7 @@ func TestCandleRequests(t *testing.T) {
 		}
 	}
 
-	if got := candleRequests(nil, cur, "RUB", []string{"mcftr"}, nil); len(got) != 0 {
-		t.Errorf("без операций: got %+v, want nothing", got)
+	if got := (&book{cur: cur}).firstDay(); !got.IsZero() {
+		t.Errorf("без операций: firstDay = %s, want zero", got)
 	}
 }
