@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"time"
 
 	"github.com/CatSprite-dev/fireball/v2/internal/series"
+	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
 )
 
 // IndexTickers — индексы, которые собираются в снимок и с которыми окно умеет сравнивать.
@@ -22,7 +24,9 @@ type Data struct {
 }
 
 // Sync обновляет базу у брокера и ничего не возвращает, кроме ошибки.
-// Ошибка одной таблицы не останавливает остальные; общая ошибка — только если не удалось ничего.
+// Ошибка брокера в одной таблице не останавливает остальные; общая ошибка — только если не удалось ничего.
+// Если первый шаг (счета) не дошёл до брокера по сети, остальные шаги не запускаются:
+// без сети каждый из них упёрся бы в те же повторы клиента.
 func (l *Loader) Sync(ctx context.Context) error {
 	start := time.Now()
 	steps := []struct {
@@ -38,8 +42,12 @@ func (l *Loader) Sync(ctx context.Context) error {
 	}
 
 	var errs []error
-	for _, step := range steps {
-		if err := step.sync(ctx); err != nil {
+	for i, step := range steps {
+		err := step.sync(ctx)
+		if i == 0 && isNetworkError(err) {
+			return fmt.Errorf("sync stopped after %s, broker unreachable (%s): %w", step.table, time.Since(start).Round(time.Millisecond), err)
+		}
+		if err != nil {
 			l.logger.Warn("sync failed", "table", step.table, "error", err)
 			errs = append(errs, fmt.Errorf("sync %s: %w", step.table, err))
 		}
@@ -84,4 +92,18 @@ func (l *Loader) Read(ctx context.Context) (*Data, error) {
 
 	l.logger.Info("data read", "duration", time.Since(start))
 	return &Data{Portfolio: p, Market: m, Indexes: indexes, Today: today}, nil
+}
+
+// isNetworkError — запрос не дошёл до брокера: нет соединения, DNS, таймаут. Ответ брокера
+// с HTTP-статусом (tinvest.APIError) — не сетевая ошибка.
+func isNetworkError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var apiErr *tinvest.APIError
+	if errors.As(err, &apiErr) {
+		return false
+	}
+	var urlErr *url.Error
+	return errors.As(err, &urlErr)
 }
