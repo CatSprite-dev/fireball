@@ -61,8 +61,12 @@ const asOf = ref('')
   </header>
 
   <main class="main">
-    <OverviewPage v-if="tab === 'Обзор'" :accountIDs="accountIDs" :period="period" @as-of="d => (asOf = d)" />
-    <div v-else class="empty">Раздел «{{ tab }}» пока не готов.</div>
+    <!-- KeepAlive: при уходе на другую вкладку «Обзор» не уничтожается — режим графика, галочки
+         и сортировка таблицы сохраняются, данные заново не запрашиваются. -->
+    <KeepAlive>
+      <OverviewPage v-if="tab === 'Обзор'" :accountIDs="accountIDs" :period="period" @as-of="d => (asOf = d)" />
+    </KeepAlive>
+    <div v-if="tab !== 'Обзор'" class="empty">Раздел «{{ tab }}» пока не готов.</div>
   </main>
   </template>
 </template>
