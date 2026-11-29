@@ -18,7 +18,7 @@ import (
 
 // assemble собирает данные для расчётов из книги и уже прочитанных свечей и НКД (uid → записи брокера):
 // курсы валют, суммы событий в базовой валюте, ноги обмена, цены позиций, номиналы облигаций, индексы,
-// деньги у брокера по счетам. Без базы и сети; книгу не меняет.
+// деньги у брокера по счетам, каталог (логотипы — только скачанные). Без базы и сети; книгу не меняет.
 func assemble(b *book, candles map[string][]tinvest.Candle, accrued map[string][]tinvest.AccruedInterest, base string, today time.Time) (*Data, error) {
 	events := slices.Clone(b.events)
 	rates, err := assembleRates(events, b.cur, candles, base)
@@ -60,11 +60,20 @@ func assemble(b *book, candles map[string][]tinvest.Candle, accrued map[string][
 		return nil, err
 	}
 
+	catalog := b.catalog(base)
+	for key, entry := range catalog {
+		if !b.logos[entry.Logo] {
+			entry.Logo = ""
+			catalog[key] = entry
+		}
+	}
+
 	return &Data{
 		Portfolio:  &Portfolio{Accounts: b.accounts, Events: events, Currencies: b.cur, Rates: rates},
 		Market:     &Market{Prices: prices, Bonds: bonds},
 		Indexes:    indexes,
 		BrokerCash: cash,
+		Catalog:    catalog,
 		Today:      today,
 	}, nil
 }

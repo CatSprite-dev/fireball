@@ -10,7 +10,6 @@ import (
 	"github.com/CatSprite-dev/fireball/v2/internal/load"
 	"github.com/CatSprite-dev/fireball/v2/internal/money"
 	"github.com/CatSprite-dev/fireball/v2/internal/series"
-	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
 )
 
 // Тесты таблицы бумаг: строки, тикеры, доли и что итоги сходятся с карточками.
@@ -37,14 +36,6 @@ func TestPositionTable(t *testing.T) {
 	from, today := date(time.March, 1), date(time.March, 10)
 
 	p := &load.Portfolio{
-		Accounts: []load.Account{{
-			Account: tinvest.Account{ID: "acc-1"},
-			// тикер и имя берутся из последней операции: бумагу переименовали.
-			Operations: []tinvest.Operation{
-				{InstrumentUID: "a-uid", Ticker: "OLD", Name: "Старое имя", Date: date(time.January, 10)},
-				{InstrumentUID: "a-uid", Ticker: "AAA", Name: "Акция А", Date: date(time.March, 5)},
-			},
-		}},
 		Events: []ledger.Event{
 			// первый счёт — как в TestSummarizePeriod: прибыль за период 185 (зафикс. 150 + выплаты 35).
 			at("acc-1", ledger.KindDeposit, "", "10000", "", date(time.January, 10)),
@@ -67,7 +58,13 @@ func TestPositionTable(t *testing.T) {
 		},
 	}}
 
-	got, err := positionTable(data(p, m, nil, today), "RUB", from, []string{"acc-1", "acc-2"}, false)
+	// имена, логотип и цвет — из каталога; у «a» логотип скачан, у рублей логотипа нет.
+	d := data(p, m, nil, today)
+	d.Catalog = map[string]load.CatalogEntry{
+		"a":   {Ticker: "AAA", Name: "Акция А", Logo: "RU0009024277.png", Color: "#e31d24"},
+		"RUB": {Ticker: "RUB", Name: "Рубли"},
+	}
+	got, err := positionTable(d, "RUB", from, []string{"acc-1", "acc-2"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +82,7 @@ func TestPositionTable(t *testing.T) {
 	// в конце 700 − 500), второй — бумажная 1400 − 1300 = 100; всего 100 + 150 + 35 = 285.
 	// стоимость всего: 2100 + рубли (14685 + 680) = 17465; доля 2100 / 17465 = 12.02%.
 	want := Position{
-		Key: "a", Ticker: "AAA", Name: "Акция А", Kind: "share",
+		Key: "a", Ticker: "AAA", Name: "Акция А", Logo: "/logos/RU0009024277.png", Color: "#e31d24", Kind: "share",
 		Quantity: "15", Closed: false, Value: "2100.00", Share: "12.02",
 		Invested: "1800.00", Paper: "100.00", Realized: "150.00", Income: "35.00", Profit: "285.00", ProfitPct: "",
 	}
@@ -95,7 +92,7 @@ func TestPositionTable(t *testing.T) {
 
 	// рубли: первый счёт 9000 + 5000 + 650 + 40 − 5 = 14685, второй 2000 − 1300 − 20 = 680.
 	rub := rows["RUB"]
-	if rub.Name != "Рубли" || rub.Kind != "currency" || rub.Value != "15365.00" || rub.Share != "87.98" || rub.Profit != "0.00" {
+	if rub.Name != "Рубли" || rub.Logo != "" || rub.Kind != "currency" || rub.Value != "15365.00" || rub.Share != "87.98" || rub.Profit != "0.00" {
 		t.Errorf("RUB: %+v", rub)
 	}
 

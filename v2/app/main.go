@@ -79,7 +79,8 @@ func run(logger *slog.Logger) error {
 			application.NewService(ui.NewPortfolioService(loader, keychain.Save, baseCurrency, logger)),
 		},
 		Assets: application.AssetOptions{
-			Handler: application.AssetFileServerFS(assets),
+			Handler:    application.AssetFileServerFS(assets),
+			Middleware: logos(st, logger),
 		},
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,

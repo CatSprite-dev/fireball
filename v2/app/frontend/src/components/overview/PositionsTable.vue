@@ -81,7 +81,7 @@ function ariaSort(key: ColumnKey) {
 function compare(a: Position, b: Position): number {
   const key = sortKey.value
   const result = key === 'ticker'
-    ? a.ticker.localeCompare(b.ticker, 'ru')
+    ? (a.name || a.ticker).localeCompare(b.name || b.ticker, 'ru')
     : (a[key] === '' ? -Infinity : Number(a[key])) - (b[key] === '' ? -Infinity : Number(b[key]))
   return sortDesc.value ? -result : result
 }
@@ -119,6 +119,28 @@ const quantity = new Intl.NumberFormat('ru-RU', {maximumFractionDigits: 6})
 function count(s: string): string {
   return s === '' ? '—' : quantity.format(Number(s))
 }
+// Кружок перед именем: логотип брокера; нет его — первая буква имени на фирменном цвете
+// (нет цвета — на сером); у денег — символ валюты.
+const currencySigns: Record<string, string> = {RUB: '₽', USD: '$', EUR: '€', CNY: '¥', JPY: '¥'}
+const broken = reactive<Record<string, boolean>>({})
+function showLogo(p: Position): boolean {
+  return p.kind !== 'currency' && p.logo !== '' && !broken[p.logo]
+}
+function avatarText(p: Position): string {
+  if (p.kind === 'currency') return currencySigns[p.ticker] ?? p.ticker.slice(0, 1)
+  return (p.name || p.ticker).slice(0, 1).toUpperCase()
+}
+function avatarStyle(p: Position): Record<string, string> {
+  if (showLogo(p)) return {}
+  const background = p.kind !== 'currency' && /^#[0-9a-f]{6}$/i.test(p.color) ? p.color : ''
+  return background ? {background, color: lightColor(background) ? '#0d0e10' : '#ffffff'} : {}
+}
+// Светлый ли цвет "#rrggbb": тогда буква на нём тёмная.
+function lightColor(hex: string): boolean {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16))
+  return 0.299 * r + 0.587 * g + 0.114 * b > 160
+}
+
 // Доля: число и полоска; полная полоска — 25% и больше.
 function shareWidth(s: string): string {
   return `${Math.min(Number(s) / 25, 1) * 100}%`
@@ -167,8 +189,12 @@ function shareWidth(s: string): string {
           <template v-if="noGroups || open[g.kind]">
             <tr v-for="p in g.rows" :key="p.key" :class="{closed: p.closed}">
               <td class="security">
-                <span class="ticker">{{ p.ticker }}</span>
-                <span v-if="p.name" class="name">{{ p.name }}</span>
+                <span class="avatar" :style="avatarStyle(p)" aria-hidden="true">
+                  <img v-if="showLogo(p)" :src="p.logo" alt="" @error="broken[p.logo] = true" />
+                  <template v-else>{{ avatarText(p) }}</template>
+                </span>
+                <span class="name">{{ p.name || p.ticker }}</span>
+                <span v-if="p.name" class="ticker">{{ p.ticker }}</span>
               </td>
               <td class="num muted">{{ count(p.quantity) }}</td>
               <td class="num strong">{{ rub(p.value) }}</td>
@@ -334,16 +360,38 @@ thead th {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.ticker {
-  display: inline-block;
-  min-width: 48px;
+.avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
   margin-right: 10px;
-  font-weight: 700;
+  border-radius: 50%;
+  overflow: hidden;
+  vertical-align: middle;
+  background: #3a3f47;
+  color: var(--fg);
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 600;
+}
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .name {
   font-family: var(--sans);
-  font-size: 14px;
+  font-size: 15px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+.ticker {
+  margin-left: 8px;
+  font-size: 12px;
   color: var(--muted);
+  vertical-align: middle;
 }
 .strong {
   font-weight: 600;

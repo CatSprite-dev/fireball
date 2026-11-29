@@ -14,8 +14,10 @@ import (
 // Position — строка таблицы бумаг. Деньги и проценты — строкой.
 type Position struct {
 	Key       string `json:"key"`       // ключ позиции из книги
-	Ticker    string `json:"ticker"`    // тикер из последней операции по позиции; нет операций — ключ
-	Name      string `json:"name"`      // имя из последней операции по позиции
+	Ticker    string `json:"ticker"`    // тикер из каталога; нет в каталоге — ключ
+	Name      string `json:"name"`      // имя из каталога
+	Logo      string `json:"logo"`      // адрес картинки логотипа "/logos/…"; пусто — логотипа нет
+	Color     string `json:"color"`     // фирменный цвет "#e31d24"; пусто — нет
 	Kind      string `json:"kind"`      // группа: etf, bond, share, futures, option, currency, other
 	Quantity  string `json:"quantity"`  // количество на сегодня
 	Closed    bool   `json:"closed"`    // количество 0
@@ -91,7 +93,6 @@ func positionTable(d *load.Data, base string, from time.Time, accountIDs []strin
 	result.TotalPaper, result.TotalRealized, result.TotalIncome = t.Paper.StringFixed(2), t.Realized.StringFixed(2), t.Income.StringFixed(2)
 
 	groups := make(map[string][]pnl.Position)
-	names := instrumentNames(d.Portfolio)
 	closedProfit := decimal.Zero
 	for _, pos := range p.Positions {
 		if pos.Quantity.IsZero() {
@@ -111,11 +112,11 @@ func positionTable(d *load.Data, base string, from time.Time, accountIDs []strin
 			Profit:    sumRounded(pos.Paper, pos.Realized, pos.Income).StringFixed(2),
 			ProfitPct: "",
 		}
-		if n, ok := names[pos.Key]; ok {
-			row.Ticker, row.Name = n.ticker, n.name
-		}
-		if pos.Key == base {
-			row.Ticker, row.Name = base, "Рубли"
+		if c, ok := d.Catalog[pos.Key]; ok {
+			row.Ticker, row.Name, row.Color = c.Ticker, c.Name, c.Color
+			if c.Logo != "" {
+				row.Logo = "/logos/" + c.Logo
+			}
 		}
 		if row.Kind == "" {
 			row.Kind = string(ledger.InstrumentOther)
@@ -141,28 +142,4 @@ func positionTable(d *load.Data, base string, from time.Time, accountIDs []strin
 		result.ClosedProfit = closedProfit.StringFixed(2)
 	}
 	return result, nil
-}
-
-type instrumentName struct {
-	ticker, name string
-	date         time.Time
-}
-
-// instrumentNames — тикер и имя по ключу позиции из последней операции брокера с этим инструментом.
-func instrumentNames(p *load.Portfolio) map[string]instrumentName {
-	keys := ledger.PageKeys(p.Events, p.Currencies.ByAsset)
-	result := make(map[string]instrumentName)
-	for _, a := range p.Accounts {
-		for _, op := range a.Operations {
-			key, ok := keys[op.InstrumentUID]
-			if !ok || op.Ticker == "" {
-				continue
-			}
-			if was, seen := result[key]; seen && !op.Date.After(was.date) {
-				continue
-			}
-			result[key] = instrumentName{ticker: op.Ticker, name: op.Name, date: op.Date}
-		}
-	}
-	return result
 }

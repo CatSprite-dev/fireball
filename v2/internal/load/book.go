@@ -25,8 +25,10 @@ type book struct {
 	accounts    []Account
 	events      []ledger.Event
 	cur         convert.Currencies
+	currencies  []tinvest.Currency // справочник валют как есть: имена валют для каталога
 	instruments map[string]tinvest.Instrument
 	indexUIDs   map[string]string // тикер индекса → uid
+	logos       map[string]bool   // имена логотипов, которые уже скачаны
 }
 
 // readBook — единственный путь «база → события»: его используют и Read, и синхронизация.
@@ -47,9 +49,9 @@ func (l *Loader) readBook(ctx context.Context) (*book, error) {
 	}
 
 	data := make([]Account, 0, len(accounts))
+	ops := make(map[string][]tinvest.Operation, len(accounts))
 	for _, acc := range accounts {
-		ops, err := l.readOperations(ctx, acc.ID)
-		if err != nil {
+		if ops[acc.ID], err = l.readOperations(ctx, acc.ID); err != nil {
 			return nil, err
 		}
 		var portfolio *tinvest.Portfolio
@@ -59,10 +61,10 @@ func (l *Loader) readBook(ctx context.Context) (*book, error) {
 				return nil, fmt.Errorf("account %s: no portfolio in store", acc.ID)
 			}
 		}
-		data = append(data, Account{Account: acc, Operations: ops, Portfolio: portfolio})
+		data = append(data, Account{Account: acc, Portfolio: portfolio})
 	}
 
-	events, err := buildEvents(data)
+	events, err := buildEvents(data, ops)
 	if err != nil {
 		return nil, err
 	}
@@ -84,14 +86,21 @@ func (l *Loader) readBook(ctx context.Context) (*book, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &book{accounts: data, events: events, cur: cur, instruments: instruments, indexUIDs: indexUIDs}, nil
+	logos, err := l.readLogos(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &book{
+		accounts: data, events: events, cur: cur, currencies: currencies,
+		instruments: instruments, indexUIDs: indexUIDs, logos: logos,
+	}, nil
 }
 
-func buildEvents(data []Account) ([]ledger.Event, error) {
+func buildEvents(data []Account, ops map[string][]tinvest.Operation) ([]ledger.Event, error) {
 	var all []ledger.Event
 	var accountIDs []string
 	for _, d := range data {
-		events, err := convert.ToEvents(d.Account.ID, d.Operations)
+		events, err := convert.ToEvents(d.Account.ID, ops[d.Account.ID])
 		if err != nil {
 			return nil, fmt.Errorf("account %s: %w", d.Account.Name, err)
 		}

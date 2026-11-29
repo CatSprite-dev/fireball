@@ -50,6 +50,12 @@ var migrations = []string{
 		raw TEXT NOT NULL,
 		PRIMARY KEY (uid, day)
 	) STRICT`,
+	`CREATE TABLE logos (
+		name       TEXT PRIMARY KEY,
+		image      BLOB,
+		fetched_at INTEGER NOT NULL,
+		not_found  INTEGER NOT NULL
+	) STRICT`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

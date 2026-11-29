@@ -70,14 +70,23 @@ type Data struct {
 	Market     *Market
 	Indexes    map[string]series.Series   // тикер индекса → значения по торговым дням; индекса может не быть
 	BrokerCash map[string]decimal.Decimal // ID счёта → деньги в базовой валюте у брокера; у закрытого 0
+	Catalog    map[string]CatalogEntry    // ключ позиции → тикер, имя, логотип, цвет
 	Today      time.Time                  // день, на который собраны данные
 }
 
-// Account — счёт с операциями и портфелем; у закрытого счёта портфеля нет.
+// Account — счёт и последний портфель брокера по нему; у закрытого счёта портфеля нет.
+// Портфель нужен сверке с брокером в cmd/fireball; окно его не читает.
 type Account struct {
-	Account    tinvest.Account
-	Operations []tinvest.Operation
-	Portfolio  *tinvest.Portfolio
+	Account   tinvest.Account
+	Portfolio *tinvest.Portfolio
+}
+
+// CatalogEntry — как показывать позицию в окне.
+type CatalogEntry struct {
+	Ticker string
+	Name   string
+	Logo   string // имя файла логотипа в базе (store.LogoImage); пусто — логотипа нет или он ещё не скачан
+	Color  string // фирменный цвет брокера, "#e31d24"; пусто — нет
 }
 
 // Portfolio — все счета и книга событий в базовой валюте.

@@ -1,0 +1,38 @@
+package load
+
+import "github.com/CatSprite-dev/fireball/v2/internal/ledger"
+
+// catalog — как показывать позиции книги: ключ позиции → тикер, имя, логотип, цвет.
+// Бумага — из справочника инструментов: инструмент, по которому была последняя операция
+// (первый в uidsByKey); если его нет в справочнике — следующий. Валюта — из справочника валют
+// по её биржевому инструменту, без логотипа. Базовая валюта — «Рубли».
+// Логотип — имя файла у брокера, скачан он или нет; assemble оставляет только скачанные.
+func (b *book) catalog(base string) map[string]CatalogEntry {
+	byUID := make(map[string]string, len(b.currencies))
+	for _, c := range b.currencies {
+		byUID[c.UID] = c.Name
+	}
+
+	result := map[string]CatalogEntry{base: {Ticker: base, Name: "Рубли"}}
+	byKey := uidsByKey(b.events, b.cur.ByAsset)
+	for key, f := range ledger.ByInstrument(b.events, b.cur.ByAsset) {
+		if key == base {
+			continue
+		}
+		if f.Kind == ledger.InstrumentCurrency {
+			entry := CatalogEntry{Ticker: key}
+			if instrument, ok := b.cur.Exchange[key]; ok {
+				entry.Name = byUID[instrument.UID]
+			}
+			result[key] = entry
+			continue
+		}
+		for _, uid := range byKey[key] {
+			if inst, ok := b.instruments[uid]; ok {
+				result[key] = CatalogEntry{Ticker: inst.Ticker, Name: inst.Name, Logo: inst.Brand.LogoName, Color: inst.Brand.LogoBaseColor}
+				break
+			}
+		}
+	}
+	return result
+}
