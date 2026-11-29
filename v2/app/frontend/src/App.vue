@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {ref} from 'vue'
 import OverviewPage from './components/overview/OverviewPage.vue'
+import ProportionsPage from './components/proportions/ProportionsPage.vue'
 import AccountsFilter from './components/overview/AccountsFilter.vue'
 import PeriodSwitch from './components/overview/PeriodSwitch.vue'
 import TokenScreen from './components/TokenScreen.vue'
@@ -38,11 +39,12 @@ const asOf = ref('')
 
     <div class="cell spacer"></div>
 
-    <div class="cell control">
+    <!-- Счета и период — для «Обзора»: на других вкладках скрыты, но не уничтожаются, чтобы выбор сохранился. -->
+    <div v-show="tab === 'Обзор'" class="cell control">
       <AccountsFilter @change="ids => (accountIDs = ids)" />
     </div>
 
-    <div class="cell control">
+    <div v-show="tab === 'Обзор'" class="cell control">
       <PeriodSwitch v-model="period" />
     </div>
 
@@ -61,12 +63,13 @@ const asOf = ref('')
   </header>
 
   <main class="main">
-    <!-- KeepAlive: при уходе на другую вкладку «Обзор» не уничтожается — режим графика, галочки
-         и сортировка таблицы сохраняются, данные заново не запрашиваются. -->
+    <!-- KeepAlive: при уходе на другую вкладку «Обзор» и «Пропорции» не уничтожаются — режим графика,
+         галочки, сортировка, счёт и введённые цели сохраняются, данные заново не запрашиваются. -->
     <KeepAlive>
       <OverviewPage v-if="tab === 'Обзор'" :accountIDs="accountIDs" :period="period" @as-of="d => (asOf = d)" />
+      <ProportionsPage v-else-if="tab === 'Пропорции'" />
     </KeepAlive>
-    <div v-if="tab !== 'Обзор'" class="empty">Раздел «{{ tab }}» пока не готов.</div>
+    <div v-if="tab === 'Как считается'" class="empty">Раздел «{{ tab }}» пока не готов.</div>
   </main>
   </template>
 </template>

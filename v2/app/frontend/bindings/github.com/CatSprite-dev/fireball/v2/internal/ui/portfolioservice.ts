@@ -60,9 +60,10 @@ export function Positions(accountIDs: string[] | null, period: string): $Cancell
 }
 
 /**
- * Proportions — план покупок (и продаж перевесов, если allowSells) по целям счёта accountID.
- * amount — деньги для вложения в рублях строкой; пусто — свободные рубли счёта у брокера.
- * Позиции счёта вне целей в расчёт не входят: всего = бумаги из целей + деньги.
+ * Proportions — план покупок по целям счёта accountID. Без allowSells позиции вне целей
+ * не участвуют: всего = бумаги из целей + деньги. С allowSells к целям приводится весь счёт:
+ * перевесы продаются, а позиции вне целей идут с долей 0 и продаются целиком (сколько влезает лотов).
+ * amount — своя сумма в рублях строкой, это новые деньги на счёт; пусто — свободные рубли счёта у брокера.
  */
 export function Proportions(accountID: string, amount: string, allowSells: boolean): $CancellablePromise<$models.Proportions> {
     return $Call.ByID(1846458701, accountID, amount, allowSells);

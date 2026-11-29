@@ -3,7 +3,9 @@ import {computed, reactive, ref, watch} from 'vue'
 import {PortfolioService} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
 import type {Position, PositionTable} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
 import HelpMark from '../HelpMark.vue'
+import SecurityAvatar from '../SecurityAvatar.vue'
 import {rub, signedRub, tone} from '../../format'
+import {currencySign} from '../../currency'
 import {dataVersion, errorText} from '../../data'
 
 const props = defineProps<{accountIDs: string[] | null; period: string}>()
@@ -119,26 +121,11 @@ const quantity = new Intl.NumberFormat('ru-RU', {maximumFractionDigits: 6})
 function count(s: string): string {
   return s === '' ? '—' : quantity.format(Number(s))
 }
-// Кружок перед именем: логотип брокера; нет его — первая буква имени на фирменном цвете
-// (нет цвета — на сером); у денег — символ валюты.
-const currencySigns: Record<string, string> = {RUB: '₽', USD: '$', EUR: '€', CNY: '¥', JPY: '¥'}
-const broken = reactive<Record<string, boolean>>({})
-function showLogo(p: Position): boolean {
-  return p.kind !== 'currency' && p.logo !== '' && !broken[p.logo]
-}
-function avatarText(p: Position): string {
-  if (p.kind === 'currency') return currencySigns[p.ticker] ?? p.ticker.slice(0, 1)
-  return (p.name || p.ticker).slice(0, 1).toUpperCase()
-}
-function avatarStyle(p: Position): Record<string, string> {
-  if (showLogo(p)) return {}
-  const background = p.kind !== 'currency' && /^#[0-9a-f]{6}$/i.test(p.color) ? p.color : ''
-  return background ? {background, color: lightColor(background) ? '#0d0e10' : '#ffffff'} : {}
-}
-// Светлый ли цвет "#rrggbb": тогда буква на нём тёмная.
-function lightColor(hex: string): boolean {
-  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16))
-  return 0.299 * r + 0.587 * g + 0.114 * b > 160
+// Кружок перед именем — SecurityAvatar; у денег вместо логотипа и буквы — символ валюты.
+function avatarText(p: Position): string | undefined {
+  if (p.kind !== 'currency') return undefined
+  const sign = currencySign(p.ticker)
+  return sign.length <= 2 ? sign : p.ticker.slice(0, 1)
 }
 
 // Доля: число и полоска; полная полоска — 25% и больше.
@@ -189,10 +176,14 @@ function shareWidth(s: string): string {
           <template v-if="noGroups || open[g.kind]">
             <tr v-for="p in g.rows" :key="p.key" :class="{closed: p.closed}">
               <td class="security">
-                <span class="avatar" :style="avatarStyle(p)" aria-hidden="true">
-                  <img v-if="showLogo(p)" :src="p.logo" alt="" @error="broken[p.logo] = true" />
-                  <template v-else>{{ avatarText(p) }}</template>
-                </span>
+                <SecurityAvatar
+                  class="avatar"
+                  :logo="p.kind === 'currency' ? '' : p.logo"
+                  :name="p.name"
+                  :ticker="p.ticker"
+                  :color="p.kind === 'currency' ? '' : p.color"
+                  :text="avatarText(p)"
+                />
                 <span class="name">{{ p.name || p.ticker }}</span>
                 <span v-if="p.name" class="ticker">{{ p.ticker }}</span>
               </td>
@@ -361,25 +352,7 @@ thead th {
   text-overflow: ellipsis;
 }
 .avatar {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
   margin-right: 10px;
-  border-radius: 50%;
-  overflow: hidden;
-  vertical-align: middle;
-  background: #3a3f47;
-  color: var(--fg);
-  font-family: var(--sans);
-  font-size: 12px;
-  font-weight: 600;
-}
-.avatar img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
 }
 .name {
   font-family: var(--sans);

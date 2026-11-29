@@ -24,17 +24,18 @@ const (
 
 // ExchangeEntry — бумага биржи для поиска и Пропорций. Полная карточка брокера — в базе.
 type ExchangeEntry struct {
-	UID          string
-	Key          string // ключ позиции, как в книге: assetUid
-	Ticker       string
-	Name         string
-	Kind         string // ExchangeShare, ExchangeBond, ExchangeEtf
-	Lot          int
-	Currency     string
-	Logo         string // имя файла логотипа в базе; пусто — логотипа нет или он ещё не скачан
-	Color        string
-	BuyAvailable bool // брокер даёт купить
-	ForQual      bool // только для квалифицированных инвесторов
+	UID           string
+	Key           string // ключ позиции, как в книге: assetUid
+	Ticker        string
+	Name          string
+	Kind          string // ExchangeShare, ExchangeBond, ExchangeEtf
+	Lot           int
+	Currency      string
+	Logo          string // имя файла логотипа в базе; пусто — логотипа нет или он ещё не скачан
+	Color         string
+	BuyAvailable  bool // брокер даёт купить
+	SellAvailable bool // брокер даёт продать
+	ForQual       bool // только для квалифицированных инвесторов
 
 	// У облигаций — номинал и НКД одной бумаги в валюте номинала (бывает не валютой торгов:
 	// облигация за рубли с номиналом в юанях) на день скачивания справочника; у остальных — пусто.
@@ -143,7 +144,7 @@ func exchangeEntry(item store.ExchangeItem) (ExchangeEntry, error) {
 		}
 		return ExchangeEntry{UID: s.UID, Key: s.AssetUID, Ticker: s.Ticker, Name: s.Name, Kind: ExchangeShare,
 			Lot: s.Lot, Currency: s.Currency, Logo: s.Brand.LogoName, Color: s.Brand.LogoBaseColor,
-			BuyAvailable: s.BuyAvailableFlag, ForQual: s.ForQualInvestorFlag}, nil
+			BuyAvailable: s.BuyAvailableFlag, SellAvailable: s.SellAvailableFlag, ForQual: s.ForQualInvestorFlag}, nil
 	case ExchangeBond:
 		var b tinvest.Bond
 		if err := json.Unmarshal(item.Raw, &b); err != nil {
@@ -159,7 +160,7 @@ func exchangeEntry(item store.ExchangeItem) (ExchangeEntry, error) {
 		}
 		return ExchangeEntry{UID: b.UID, Key: b.AssetUID, Ticker: b.Ticker, Name: b.Name, Kind: ExchangeBond,
 			Lot: b.Lot, Currency: b.Currency, Logo: b.Brand.LogoName, Color: b.Brand.LogoBaseColor,
-			BuyAvailable: b.BuyAvailableFlag, ForQual: b.ForQualInvestorFlag,
+			BuyAvailable: b.BuyAvailableFlag, SellAvailable: b.SellAvailableFlag, ForQual: b.ForQualInvestorFlag,
 			Nominal: nominal, NominalCurrency: b.Nominal.Currency, Aci: aci}, nil
 	case ExchangeEtf:
 		var e tinvest.Etf
@@ -168,7 +169,7 @@ func exchangeEntry(item store.ExchangeItem) (ExchangeEntry, error) {
 		}
 		return ExchangeEntry{UID: e.UID, Key: e.AssetUID, Ticker: e.Ticker, Name: e.Name, Kind: ExchangeEtf,
 			Lot: e.Lot, Currency: e.Currency, Logo: e.Brand.LogoName, Color: e.Brand.LogoBaseColor,
-			BuyAvailable: e.BuyAvailableFlag, ForQual: e.ForQualInvestorFlag}, nil
+			BuyAvailable: e.BuyAvailableFlag, SellAvailable: e.SellAvailableFlag, ForQual: e.ForQualInvestorFlag}, nil
 	}
 	return ExchangeEntry{}, fmt.Errorf("exchange %s: unknown kind %q", item.UID, item.Kind)
 }
