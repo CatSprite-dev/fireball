@@ -2,8 +2,7 @@
 import {computed, onBeforeUnmount, ref, watch} from 'vue'
 import {PortfolioService} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
 import type {Account, Proportions, Target} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
-import TargetsEditor from './TargetsEditor.vue'
-import PlanTable from './PlanTable.vue'
+import ProportionsTable from './ProportionsTable.vue'
 import {rowID, type TargetRow} from './targetRow'
 import {normalizePercent, validPercent} from '../../percent'
 import {rub} from '../../format'
@@ -197,9 +196,16 @@ const stale = computed(() => changed.value || (moneyMode.value === 'custom' && a
     <p v-if="targetsError" class="message error">{{ targetsError }}</p>
     <p v-if="saveError" class="message error">Цели не сохранились: {{ saveError }}</p>
 
-    <TargetsEditor v-if="accountID" :accountID="accountID" :rows="rows" @change="edit" />
-
-    <PlanTable :plan="plan" :error="planError" :waiting="waiting" :stale="stale" />
+    <ProportionsTable
+      v-if="accountID"
+      :accountID="accountID"
+      :rows="rows"
+      :plan="plan"
+      :error="planError"
+      :waiting="waiting"
+      :stale="stale"
+      @change="edit"
+    />
 
     <footer class="notes muted">
       <p>Цены: по последнему обновлению данных, комиссия брокера не учтена. Перед покупкой сверьтесь с ценой в приложении брокера.</p>
