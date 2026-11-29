@@ -56,6 +56,12 @@ var migrations = []string{
 		fetched_at INTEGER NOT NULL,
 		not_found  INTEGER NOT NULL
 	) STRICT`,
+	`CREATE TABLE exchange (
+		uid        TEXT PRIMARY KEY,
+		kind       TEXT NOT NULL,
+		raw        TEXT NOT NULL,
+		fetched_at INTEGER NOT NULL
+	) STRICT`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

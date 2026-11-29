@@ -41,6 +41,55 @@ export interface Charts {
 }
 
 /**
+ * Found — инструмент биржи в результатах поиска. У одной бумаги бывает несколько инструментов
+ * в разных валютах (облигация за рубли и за юани): у них один Key, но разные UID и Currency.
+ * Поэтому ключ строки в окне — UID.
+ */
+export interface Found {
+    /**
+     * ключ позиции, как в книге
+     */
+    "key": string;
+
+    /**
+     * uid инструмента у брокера; ключ строки в окне
+     */
+    "uid": string;
+
+    /**
+     * валюта инструмента: RUB, CNY, USD
+     */
+    "currency": string;
+    "ticker": string;
+    "name": string;
+
+    /**
+     * share, bond, etf
+     */
+    "kind": string;
+
+    /**
+     * адрес картинки "/logos/…"; пусто — логотип не скачан, окно рисует кружок с буквой
+     */
+    "logo": string;
+
+    /**
+     * фирменный цвет "#e31d24"; пусто — нет
+     */
+    "color": string;
+
+    /**
+     * бумага есть в каталоге счёта
+     */
+    "mine": boolean;
+
+    /**
+     * только для квалифицированных инвесторов
+     */
+    "forQual": boolean;
+}
+
+/**
  * GroupTotal — итог группы таблицы; Paper + Realized + Income = Profit.
  */
 export interface GroupTotal {

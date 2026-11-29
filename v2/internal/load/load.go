@@ -71,6 +71,7 @@ type Data struct {
 	Indexes    map[string]series.Series   // тикер индекса → значения по торговым дням; индекса может не быть
 	BrokerCash map[string]decimal.Decimal // ID счёта → деньги в базовой валюте у брокера; у закрытого 0
 	Catalog    map[string]CatalogEntry    // ключ позиции → тикер, имя, логотип, цвет
+	Exchange   []ExchangeEntry            // справочник биржи: акции, облигации, фонды; пусто, пока не скачан
 	Today      time.Time                  // день, на который собраны данные
 }
 

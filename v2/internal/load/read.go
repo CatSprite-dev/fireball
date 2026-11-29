@@ -9,7 +9,8 @@ import (
 )
 
 // Read собирает данные только из базы, без запросов к брокеру: книга, окно истории
-// (с первой операции минус historyLead дней по сегодня), свечи и НКД нужных инструментов, assemble.
+// (с первой операции минус historyLead дней по сегодня), свечи и НКД нужных инструментов, assemble,
+// справочник биржи.
 func (l *Loader) Read(ctx context.Context) (*Data, error) {
 	start := time.Now()
 	today := series.Day(time.Now())
@@ -47,7 +48,10 @@ func (l *Loader) Read(ctx context.Context) (*Data, error) {
 	if err != nil {
 		return nil, err
 	}
+	if d.Exchange, err = l.readExchange(ctx, b.logos); err != nil {
+		return nil, err
+	}
 	l.logger.Info("data read", "accounts", len(d.Portfolio.Accounts), "events", len(d.Portfolio.Events),
-		"instruments", len(candles), "bonds", len(accrued), "duration", time.Since(start))
+		"instruments", len(candles), "bonds", len(accrued), "exchange", len(d.Exchange), "duration", time.Since(start))
 	return d, nil
 }

@@ -25,6 +25,9 @@ var methodGroup = map[string]group{
 	"InstrumentsService/Indicatives":          groupInstruments,
 	"InstrumentsService/Currencies":           groupInstruments,
 	"InstrumentsService/GetAccruedInterests":  groupInstruments,
+	"InstrumentsService/Shares":               groupInstruments,
+	"InstrumentsService/Bonds":                groupInstruments,
+	"InstrumentsService/Etfs":                 groupInstruments,
 }
 
 var groupLimit = map[group]int{

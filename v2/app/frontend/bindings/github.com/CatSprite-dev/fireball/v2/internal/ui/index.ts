@@ -9,6 +9,7 @@ export {
 export type {
     Account,
     Charts,
+    Found,
     GroupTotal,
     Overview,
     Performance,

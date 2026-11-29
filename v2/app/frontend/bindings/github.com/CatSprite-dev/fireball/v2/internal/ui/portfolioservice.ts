@@ -67,6 +67,13 @@ export function Ready(): $CancellablePromise<boolean> {
 }
 
 /**
+ * Search ищет бумаги биржи по тикеру и имени; бумаги счёта accountID — выше при равном совпадении.
+ */
+export function Search(accountID: string, query: string): $CancellablePromise<$models.Found[] | null> {
+    return $Call.ByID(2451303666, accountID, query);
+}
+
+/**
  * SetToken проверяет токен у брокера, сохраняет его и запускает загрузку в фоне.
  * Ошибка — понятным текстом для окна; токен в ней не встречается.
  */
