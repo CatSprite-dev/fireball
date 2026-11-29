@@ -1,6 +1,9 @@
 package ui
 
 import (
+	"context"
+	"io"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -91,5 +94,52 @@ func TestPeriodStart(t *testing.T) {
 	}
 	if _, err := periodStart("2w", today, nil); err == nil {
 		t.Error("unknown period: want error")
+	}
+}
+
+func TestIndexChoice(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2025, time.March, 10, 0, 0, 0, 0, time.UTC)
+	half, today := start.AddDate(0, 0, 182), start.AddDate(0, 0, 365)
+	pt := func(day time.Time, v string) series.Point {
+		return series.Point{Date: day, Value: decimal.RequireFromString(v)}
+	}
+	deposit := ledger.Event{
+		AccountID: "acc", Date: start.Add(9 * time.Hour), OperationKind: ledger.KindDeposit,
+		Amount:     money.Money{Amount: decimal.NewFromInt(1000), Currency: "RUB"},
+		BaseAmount: money.Money{Amount: decimal.NewFromInt(1000), Currency: "RUB"},
+	}
+	d := data(&load.Portfolio{Events: []ledger.Event{deposit}}, &load.Market{}, nil, today)
+	d.Indexes = map[string]series.Series{
+		// MCFTR начинается только через полгода: 1000 → 1100.
+		"MCFTR": {pt(half, "1000"), pt(today, "1100")},
+		// денежный рынок есть с начала периода: 1000 → 1160.
+		"RUSFARIND": {pt(start, "1000"), pt(today, "1160")},
+	}
+	s := NewPortfolioService(nil, nil, "RUB", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s.data.Store(d)
+
+	checks := []struct {
+		index, growth, compareFrom string
+	}{
+		{"MCFTR", "10.00", half.Format(time.DateOnly)},
+		{"RUSFARIND", "16.00", ""},
+	}
+	for _, c := range checks {
+		perf, err := s.Performance(ctx, []string{"acc"}, "all", c.index)
+		if err != nil {
+			t.Fatalf("%s: %v", c.index, err)
+		}
+		charts, err := s.Charts(ctx, []string{"acc"}, "all", c.index)
+		if err != nil {
+			t.Fatalf("%s: %v", c.index, err)
+		}
+		last := charts.Index[len(charts.Index)-1]
+		if perf.Index != c.growth || perf.CompareFrom != c.compareFrom || last.Value != c.growth {
+			t.Errorf("%s: карточка %s с %q, график %s; want %s с %q", c.index, perf.Index, perf.CompareFrom, last.Value, c.growth, c.compareFrom)
+		}
+	}
+	if _, err := s.Performance(ctx, []string{"acc"}, "all", "SPXTR"); err == nil {
+		t.Error("неизвестный индекс: want error")
 	}
 }

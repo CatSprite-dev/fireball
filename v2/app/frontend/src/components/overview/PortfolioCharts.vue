@@ -9,6 +9,7 @@ import VChart from 'vue-echarts'
 import type {Charts, Performance, Point} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
 import {day} from '../../format'
 import type {ChartMode} from './chartMode'
+import {indexInfo} from '../../indexes'
 
 use([CanvasRenderer, LineChart, GraphicComponent, GridComponent, MarkLineComponent, TooltipComponent])
 // Месяцы на оси — по-русски.
@@ -36,14 +37,14 @@ const font = 'IBM Plex Sans Condensed'
 const lines = computed(() => {
   const c = props.charts
   if (!c) return []
-  const i = props.index
+  const i = indexInfo(props.index)
   switch (selected.value) {
     case 'shadowTrades':
-      return [{name: 'Бумаги', points: c.shadowTrades.actual, shadow: false, ghost: false}, {name: `Призрак в ${i}`, points: c.shadowTrades.shadow, shadow: true, ghost: true}]
+      return [{name: 'Бумаги', points: c.shadowTrades.actual, shadow: false, ghost: false}, {name: `Призрак ${i.in}`, points: c.shadowTrades.shadow, shadow: true, ghost: true}]
     case 'shadowDeposits':
-      return [{name: 'Портфель', points: c.shadowDeposits.actual, shadow: false, ghost: false}, {name: `Призрак пополнений в ${i}`, points: c.shadowDeposits.shadow, shadow: true, ghost: true}]
+      return [{name: 'Портфель', points: c.shadowDeposits.actual, shadow: false, ghost: false}, {name: `Призрак пополнений ${i.in}`, points: c.shadowDeposits.shadow, shadow: true, ghost: true}]
     case 'vsIndex':
-      return [{name: 'Портфель, TWR', points: c.twr, shadow: false, ghost: false}, {name: i, points: c.index, shadow: true, ghost: false}]
+      return [{name: 'Портфель, TWR', points: c.twr, shadow: false, ghost: false}, {name: i.button, points: c.index, shadow: true, ghost: false}]
     case 'value':
       return [{name: 'Стоимость', points: c.value, shadow: false, ghost: false}]
   }
@@ -54,12 +55,12 @@ const indexFrom = computed(() =>
   props.performance?.compareFrom ? ` Индекс есть с ${day(props.performance.compareFrom)}, сравнение с этой даты.` : '',
 )
 const note = computed(() => {
-  const i = props.index
+  const i = indexInfo(props.index)
   switch (selected.value) {
     case 'shadowTrades':
-      return `Призрак: те же покупки и продажи акций, облигаций и фондов, как если бы деньги шли в ${i}.${indexFrom.value}`
+      return `Призрак: те же покупки и продажи акций, облигаций и фондов, как если бы деньги шли ${i.in}.${indexFrom.value}`
     case 'shadowDeposits':
-      return `Призрак: те же пополнения и выводы, вложенные в ${i}.${indexFrom.value}`
+      return `Призрак: те же пополнения и выводы, вложенные ${i.in}.${indexFrom.value}`
     case 'vsIndex':
       return props.performance?.compareFrom
         ? `Рост портфеля и индекса с ${day(props.performance.compareFrom)}: раньше индекса нет.`

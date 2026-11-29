@@ -4,6 +4,7 @@ import type {Charts, Overview, Performance, Point} from '../../../bindings/githu
 import HelpMark from '../HelpMark.vue'
 import {day, rub, signedPercent, signedRub, tone} from '../../format'
 import type {ChartMode} from './chartMode'
+import {indexes, indexInfo} from '../../indexes'
 
 // Панель справа от графика: три строки итогов выбранного графика — «моё», «эталон», «дельта».
 // Цифры страница передаёт готовыми; окно их только показывает.
@@ -11,11 +12,12 @@ const props = defineProps<{
   mode: ChartMode
   charts: Charts | null
   overview: Overview | null
-  index: string
   performance: Performance | null
   error: string
 }>()
 defineEmits<{more: []}>()
+// Выбранный индекс живёт на странице обзора: v-model:index.
+const index = defineModel<string>('index', {required: true})
 
 const first = (points: Point[] | null | undefined) => points?.[0]
 const last = (points: Point[] | null | undefined) => points?.[points.length - 1]
@@ -27,7 +29,7 @@ type Block = {from: string | undefined; unit: string; rows: Row[]}
 
 const block = computed<Block>(() => {
   const c = props.charts
-  const i = props.index
+  const i = indexInfo(index.value)
   switch (props.mode) {
     case 'vsIndex': {
       // Обе линии графика начинаются с одного дня: с начала периода или с первого дня индекса.
@@ -37,7 +39,7 @@ const block = computed<Block>(() => {
         unit: 'в %',
         rows: [
           {label: 'Портфель, TWR', sub: `с ${day(from)}`, value: signedPercent(last(c?.twr)?.value), color: 'me', square: 'me', help: 'Рост портфеля без влияния пополнений и выводов, с начала графика'},
-          {label: `Индекс ${i}`, sub: `с ${day(from)}`, value: signedPercent(last(c?.index)?.value), color: 'bench', square: 'bench', help: `Рост индекса ${i} за тот же отрезок`},
+          {label: i.label, sub: `с ${day(from)}`, value: signedPercent(last(c?.index)?.value), color: 'bench', square: 'bench', help: `Рост ${i.of} за тот же отрезок`},
           {label: 'Против индекса', sub: 'портфель − индекс', value: signedPercent(props.performance?.vsIndex, ' п.п.'), color: tone(props.performance?.vsIndex), square: 'empty', help: 'TWR минус рост индекса за тот же отрезок, процентные пункты'},
         ],
       }
@@ -50,7 +52,7 @@ const block = computed<Block>(() => {
         unit: 'в рублях',
         rows: [
           {label: 'Бумаги', sub: `стоимость на ${day(last(c?.shadowTrades.actual)?.date)}`, value: rub(last(c?.shadowTrades.actual)?.value), color: 'me', square: 'me', help: 'Стоимость акций, облигаций и фондов на последнюю дату'},
-          {label: `Призрак в ${i}`, sub: 'те же сделки в индексе', value: rub(last(c?.shadowTrades.shadow)?.value), color: 'bench', square: 'bench', help: `Те же покупки и продажи, как если бы деньги шли в ${i}`},
+          {label: `Призрак ${i.in}`, sub: 'те же сделки в индексе', value: rub(last(c?.shadowTrades.shadow)?.value), color: 'bench', square: 'bench', help: `Те же покупки и продажи, как если бы деньги шли ${i.in}`},
           {label: 'Дельта', sub: ahead, value: signedRub(diff), color: tone(diff), square: 'empty', help: 'Бумаги минус призрак на последнюю дату'},
         ],
       }
@@ -61,7 +63,7 @@ const block = computed<Block>(() => {
         unit: 'в рублях',
         rows: [
           {label: 'Портфель', sub: `стоимость на ${day(last(c?.shadowDeposits.actual)?.date)}`, value: rub(last(c?.shadowDeposits.actual)?.value), color: 'me', square: 'me', help: 'Стоимость выбранных счетов на последнюю дату'},
-          {label: 'Призрак пополнений', sub: 'все пополнения сразу в индекс', value: rub(last(c?.shadowDeposits.shadow)?.value), color: 'bench', square: 'bench', help: `Те же пополнения и выводы, вложенные в ${i}`},
+          {label: 'Призрак пополнений', sub: 'все пополнения сразу в индекс', value: rub(last(c?.shadowDeposits.shadow)?.value), color: 'bench', square: 'bench', help: `Те же пополнения и выводы, вложенные ${i.in}`},
           {label: 'Дельта', sub: 'портфель − призрак', value: signedRub(c?.shadowDeposits.diff), color: tone(c?.shadowDeposits.diff), square: 'empty', help: 'Портфель минус призрак на последнюю дату'},
         ],
       }
@@ -87,7 +89,18 @@ const block = computed<Block>(() => {
         <span class="label">Сравнивать с</span>
         <span class="muted">С {{ day(block.from) }} · {{ block.unit }}</span>
       </span>
-      <span class="chip" title="Индекс МосБиржи полной доходности брутто">{{ index }}</span>
+      <span class="choice" role="group" aria-label="Индекс для сравнения">
+        <button
+          v-for="i in indexes"
+          :key="i.code"
+          type="button"
+          :aria-pressed="i.code === index"
+          :title="i.title"
+          @click="index = i.code"
+        >
+          {{ i.button }}
+        </button>
+      </span>
     </div>
 
     <p v-if="error" class="row error">{{ error }}</p>
@@ -102,7 +115,7 @@ const block = computed<Block>(() => {
       <span :class="['number', r.color]">{{ r.value }}</span>
     </div>
 
-    <p class="row muted">Индекс полной доходности брутто: без налогов, обычно на ~1 п.п. в год выше реально достижимого.</p>
+    <p class="row muted">{{ indexInfo(index).note }}</p>
 
     <button type="button" class="more label" @click="$emit('more')">
       Другие показатели<span aria-hidden="true">›</span>
@@ -167,18 +180,30 @@ const block = computed<Block>(() => {
   color: var(--neg);
 }
 /* Выбранный индекс — инверсия белым, как выбранный период и режим. */
-.chip {
-  height: 32px;
+.choice {
   display: flex;
-  align-items: center;
-  padding: 0 12px;
-  border: 1px solid var(--fg);
-  background: var(--fg);
-  color: var(--inv);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.choice button {
+  height: 32px;
+  padding: 0 10px;
+  margin-left: -1px;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--fg);
   font-family: var(--cond);
   font-size: 14px;
   font-weight: 700;
   letter-spacing: .03em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.choice button[aria-pressed="true"] {
+  border-color: var(--fg);
+  background: var(--fg);
+  color: var(--inv);
 }
 /* Один размер во всех режимах и строках: «−1 234 567,89» влезает рядом с подписью в окне шириной 1000. */
 .number {

@@ -61,7 +61,7 @@ func (l *Loader) Connected() bool { return l.client.Load() != nil }
 func (l *Loader) api() *tinvest.Client { return l.client.Load() }
 
 // IndexTickers — индексы, которые собираются в данные и с которыми окно умеет сравнивать.
-var IndexTickers = []string{"MCFTR"}
+var IndexTickers = []string{"MCFTR", "RUSFARIND"}
 
 // Data — неизменяемые данные для расчётов. После Read не меняются:
 // новые данные собираются заново и подменяют старые целиком.

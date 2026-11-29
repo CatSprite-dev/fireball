@@ -37,7 +37,7 @@ func TestAssemble(t *testing.T) {
 			"USD": {UID: "usd-tom", Nominal: decimal.NewFromInt(1)},
 		}},
 		instruments: map[string]tinvest.Instrument{"a-uid": {UID: "a-uid", Currency: "usd"}},
-		indexUIDs:   map[string]string{"MCFTR": "index-uid"},
+		indexUIDs:   map[string]string{"MCFTR": "index-uid", "RUSFARIND": "rusfar-uid"},
 	}
 	candles := map[string][]tinvest.Candle{
 		// доллар: 90 до покупки, 100 через два дня.
@@ -46,7 +46,8 @@ func TestAssemble(t *testing.T) {
 		"a-uid": {candle(5, "11")},
 		// облигация в процентах от номинала: 101%.
 		"b-uid":     {candle(5, "101")},
-		"index-uid": {candle(5, "3000")},
+		"index-uid":  {candle(5, "3000")},
+		"rusfar-uid": {candle(2, "2500"), candle(5, "2501.5")},
 	}
 	accrued := map[string][]tinvest.AccruedInterest{
 		"b-uid": {
@@ -87,9 +88,14 @@ func TestAssemble(t *testing.T) {
 	check("номинал b", nominal.Value, decimal.NewFromInt(1000))
 	check("НКД b", nkd.Value, decimal.NewFromInt(7))
 
+	// оба индекса собраны, каждый по своим свечам.
 	index := d.Indexes["MCFTR"]
 	if len(index) != 1 || !index[0].Value.Equal(decimal.NewFromInt(3000)) {
-		t.Errorf("индекс = %v, want одна точка 3000", index)
+		t.Errorf("MCFTR = %v, want одна точка 3000", index)
+	}
+	money := d.Indexes["RUSFARIND"]
+	if len(money) != 2 || !money[1].Value.Equal(decimal.RequireFromString("2501.5")) {
+		t.Errorf("RUSFARIND = %v, want две точки, последняя 2501.5", money)
 	}
 	if !d.Today.Equal(day(5)) {
 		t.Errorf("today = %s", d.Today)

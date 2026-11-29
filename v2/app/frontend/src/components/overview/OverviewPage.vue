@@ -14,8 +14,8 @@ import {dataVersion, errorText} from '../../data'
 const props = defineProps<{accountIDs: string[] | null; period: string}>()
 const emit = defineEmits<{asOf: [day: string]}>()
 
-// Сравниваем пока только с MCFTR.
-const index = 'MCFTR'
+// Индекс для сравнения: выбирается в панели справа, живёт здесь — вместе с остальным состоянием обзора.
+const index = ref('MCFTR')
 
 const performance = ref<Performance | null>(null)
 const performanceError = ref('')
@@ -36,7 +36,7 @@ let chartsRequest = 0
 
 // Пока Go обновляет данные, окно показывает старые цифры: сброс в «Загружаю…» — только при смене счетов или периода.
 function changedChoice(now: unknown[], old: unknown[] | undefined): boolean {
-  return !old || now[0] !== old[0] || now[1] !== old[1]
+  return !old || now.some((v, i) => v !== old[i])
 }
 let overviewRequest = 0
 
@@ -56,26 +56,26 @@ watch([() => props.accountIDs, () => props.period, dataVersion], async ([ids, p]
   }
 }, {immediate: true})
 
-watch([() => props.accountIDs, () => props.period, dataVersion], async ([ids, p], old) => {
+watch([() => props.accountIDs, () => props.period, index, dataVersion], async ([ids, p, i], old) => {
   if (ids === null || dataVersion.value === 0) return
   const current = ++chartsRequest
-  if (changedChoice([ids, p], old)) charts.value = null
+  if (changedChoice([ids, p, i], old)) charts.value = null
   chartsError.value = ''
   try {
-    const result = await PortfolioService.Charts(ids, p, index)
+    const result = await PortfolioService.Charts(ids, p, i)
     if (current === chartsRequest) charts.value = result
   } catch (e) {
     if (current === chartsRequest) chartsError.value = errorText(e)
   }
 }, {immediate: true})
 
-watch([() => props.accountIDs, () => props.period, dataVersion], async ([ids, p], old) => {
+watch([() => props.accountIDs, () => props.period, index, dataVersion], async ([ids, p, i], old) => {
   if (ids === null || dataVersion.value === 0) return
   const current = ++request
-  if (changedChoice([ids, p], old)) performance.value = null
+  if (changedChoice([ids, p, i], old)) performance.value = null
   performanceError.value = ''
   try {
-    const result = await PortfolioService.Performance(ids, p, index)
+    const result = await PortfolioService.Performance(ids, p, i)
     if (current === request) performance.value = result
   } catch (e) {
     if (current === request) performanceError.value = errorText(e)
@@ -93,7 +93,7 @@ watch([() => props.accountIDs, () => props.period, dataVersion], async ([ids, p]
         :mode="mode"
         :charts="charts"
         :overview="overview"
-        :index="index"
+        v-model:index="index"
         :performance="performance"
         :error="performanceError"
         @more="more = true"
