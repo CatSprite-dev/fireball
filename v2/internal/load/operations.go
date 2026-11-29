@@ -33,7 +33,7 @@ func (l *Loader) syncOperations(ctx context.Context) error {
 			from = last.Add(-operationsOverlap)
 		}
 
-		ops, err := l.client.GetOperationsByCursor(ctx, tinvest.OperationsFilter{AccountID: acc.ID, From: &from, To: &now})
+		ops, err := l.api().GetOperationsByCursor(ctx, tinvest.OperationsFilter{AccountID: acc.ID, From: &from, To: &now})
 		if err != nil {
 			errs = append(errs, fmt.Errorf("account %s: %w", acc.ID, err))
 			continue

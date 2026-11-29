@@ -3,7 +3,11 @@
 package load
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -17,17 +21,44 @@ import (
 	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
 )
 
+// ErrNoToken — клиента брокера нет: токен ещё не задан, Sync не может ходить к брокеру.
+var ErrNoToken = errors.New("no broker token")
+
 type Loader struct {
-	client *tinvest.Client
+	client atomic.Pointer[tinvest.Client] // клиент брокера; nil — токена нет, работает только Read
 	st     *store.Store
 	base   string
 	logger *slog.Logger
 }
 
-// New — загрузчик с клиентом брокера, базой, базовой валютой base и логгером.
-func New(client *tinvest.Client, store *store.Store, base string, logger *slog.Logger) *Loader {
-	return &Loader{client: client, st: store, base: base, logger: logger}
+// New — загрузчик над базой с базовой валютой base. Клиента брокера нет, пока не вызван
+// UseToken или Connect: Read работает и без него.
+func New(store *store.Store, base string, logger *slog.Logger) *Loader {
+	return &Loader{st: store, base: base, logger: logger}
 }
+
+// UseToken задаёт клиент брокера с уже проверенным раньше токеном, без запроса к брокеру:
+// при старте без сети сохранённый токен не должен считаться неподходящим.
+func (l *Loader) UseToken(token string) {
+	l.client.Store(tinvest.New(token, l.logger))
+}
+
+// Connect проверяет токен пробным запросом счетов и при успехе задаёт клиент брокера.
+// При ошибке прежний клиент (если был) остаётся.
+func (l *Loader) Connect(ctx context.Context, token string) error {
+	client := tinvest.New(token, l.logger)
+	if _, err := client.GetAccounts(ctx, tinvest.AccountStatusAll); err != nil {
+		return fmt.Errorf("check token: %w", err)
+	}
+	l.client.Store(client)
+	return nil
+}
+
+// Connected — задан ли клиент брокера.
+func (l *Loader) Connected() bool { return l.client.Load() != nil }
+
+// api — текущий клиент брокера; Sync вызывает его только после проверки на nil.
+func (l *Loader) api() *tinvest.Client { return l.client.Load() }
 
 // IndexTickers — индексы, которые собираются в данные и с которыми окно умеет сравнивать.
 var IndexTickers = []string{"MCFTR"}

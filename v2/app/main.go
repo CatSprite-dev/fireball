@@ -13,9 +13,9 @@ import (
 	"github.com/joho/godotenv"
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"github.com/CatSprite-dev/fireball/v2/internal/keychain"
 	"github.com/CatSprite-dev/fireball/v2/internal/load"
 	"github.com/CatSprite-dev/fireball/v2/internal/store"
-	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
 	"github.com/CatSprite-dev/fireball/v2/internal/ui"
 )
 
@@ -40,10 +40,6 @@ func run(logger *slog.Logger) error {
 			return fmt.Errorf("load ../.env: %w", err)
 		}
 	}
-	token := os.Getenv("T_INVEST_TOKEN_ALL")
-	if token == "" {
-		return errors.New("T_INVEST_TOKEN_ALL is not set: put it in v2/.env or the environment")
-	}
 	dbPath := os.Getenv("FIREBALL_DB")
 	if dbPath == "" {
 		return errors.New("FIREBALL_DB is not set: put it in v2/.env or the environment")
@@ -61,14 +57,26 @@ func run(logger *slog.Logger) error {
 	}
 	defer st.Close()
 
-	client := tinvest.New(token, logger)
-	loader := load.New(client, st, baseCurrency, logger)
+	// Токен для разработки берётся из .env и в хранилище не пишется; иначе — из системного хранилища.
+	// Нет токена — окно покажет ввод токена, данные из базы читаются и без него.
+	loader := load.New(st, baseCurrency, logger)
+	token := os.Getenv("T_INVEST_TOKEN_ALL")
+	if token == "" {
+		saved, err := keychain.Load()
+		if err != nil && !errors.Is(err, keychain.ErrNotFound) {
+			logger.Warn("token not loaded from keychain", "error", err)
+		}
+		token = saved
+	}
+	if token != "" {
+		loader.UseToken(token)
+	}
 
 	app := application.New(application.Options{
 		Name:        "Fireball Outcome",
 		Description: "Честный учёт инвестиций для клиентов Т-Инвестиций",
 		Services: []application.Service{
-			application.NewService(ui.NewPortfolioService(loader, baseCurrency, logger)),
+			application.NewService(ui.NewPortfolioService(loader, keychain.Save, baseCurrency, logger)),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),

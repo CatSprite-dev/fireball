@@ -3,8 +3,12 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,13 +16,26 @@ import (
 	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
 )
 
-// fakeSource — источник без сети: Read отдаёт снимок со счетами из accounts.
+// fakeSource — источник без сети: Read отдаёт данные со счетами из accounts;
+// Connect подключает, если connectErr пустой.
 type fakeSource struct {
-	syncErr  error
-	readErr  error
-	accounts []string
-	syncs    int
+	syncErr    error
+	readErr    error
+	connectErr error
+	connected  bool
+	accounts   []string
+	syncs      int
 }
+
+func (f *fakeSource) Connect(context.Context, string) error {
+	if f.connectErr != nil {
+		return f.connectErr
+	}
+	f.connected = true
+	return nil
+}
+
+func (f *fakeSource) Connected() bool { return f.connected }
 
 func (f *fakeSource) Sync(context.Context) error {
 	f.syncs++
@@ -39,7 +56,7 @@ func (f *fakeSource) Read(context.Context) (*load.Data, error) {
 func TestServiceRefresh(t *testing.T) {
 	ctx := context.Background()
 	src := &fakeSource{accounts: []string{"a"}}
-	s := NewPortfolioService(src, "RUB", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s := NewPortfolioService(src, func(string) error { return nil }, "RUB", slog.New(slog.NewTextHandler(io.Discard, nil)))
 	updates := 0
 	s.notify = func() { updates++ }
 
@@ -84,4 +101,65 @@ func TestServiceRefresh(t *testing.T) {
 	if got := ids(); len(got) != 2 || got[1] != "b" || updates != 2 {
 		t.Fatalf("Read с ошибкой: счета %v, событий %d", got, updates)
 	}
+}
+
+func TestSetToken(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	unauthorized := &tinvest.APIError{StatusCode: http.StatusUnauthorized, Code: "40003", Message: "Authentication token is missing or invalid"}
+	offline := fmt.Errorf("get accounts: %w", &url.Error{Op: "Post", URL: "https://broker", Err: errors.New("network is unreachable")})
+
+	checks := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"токен не подошёл", fmt.Errorf("check token: %w", unauthorized), "Токен не подошёл"},
+		{"нет сети", offline, "Нет связи с брокером, проверьте интернет"},
+	}
+	for _, c := range checks {
+		src := &fakeSource{connectErr: c.err, accounts: []string{"a"}}
+		saved, updates := 0, 0
+		s := NewPortfolioService(src, func(string) error { saved++; return nil }, "RUB", logger)
+		s.notify = func() { updates++ }
+
+		err := s.SetToken(ctx, "secret-token")
+		if err == nil || err.Error() != c.want {
+			t.Errorf("%s: err = %v, want %q", c.name, err, c.want)
+		}
+		if err != nil && strings.Contains(err.Error(), "secret-token") {
+			t.Errorf("%s: токен в тексте ошибки", c.name)
+		}
+		// загрузка не запущена: ей нечего ждать, но дадим ей шанс проявиться.
+		time.Sleep(20 * time.Millisecond)
+		if saved != 0 || updates != 0 || src.syncs != 0 || s.Ready() {
+			t.Errorf("%s: сохранений %d, событий %d, синхронизаций %d, Ready %v; want всё нулевое", c.name, saved, updates, src.syncs, s.Ready())
+		}
+	}
+
+	t.Run("успех", func(t *testing.T) {
+		src := &fakeSource{accounts: []string{"a"}}
+		var saved string
+		s := NewPortfolioService(src, func(token string) error { saved = token; return nil }, "RUB", logger)
+		done := make(chan struct{}, 1)
+		s.notify = func() { done <- struct{}{} }
+
+		// ctx вызова отменяется сразу после ответа, как у окна: загрузка должна идти на своём.
+		callCtx, cancel := context.WithCancel(ctx)
+		if err := s.SetToken(callCtx, "secret-token"); err != nil {
+			t.Fatal(err)
+		}
+		cancel()
+		if saved != "secret-token" || !s.Connected() {
+			t.Fatalf("сохранён %q, Connected %v", saved, s.Connected())
+		}
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("загрузка после SetToken не закончилась")
+		}
+		if !s.Ready() {
+			t.Error("после загрузки Ready = false")
+		}
+	})
 }

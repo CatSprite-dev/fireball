@@ -68,7 +68,7 @@ func (l *Loader) syncCandles(ctx context.Context) error {
 	saved, notFound, failed := 0, 0, 0
 	requests := candleRequests(b.candleUIDs(l.base), first.AddDate(0, 0, -historyLead), syncedTo)
 	for _, req := range requests {
-		candles, err := l.client.GetCandles(ctx, req.UID, req.From, now, tinvest.CandleIntervalDay)
+		candles, err := l.api().GetCandles(ctx, req.UID, req.From, now, tinvest.CandleIntervalDay)
 		if isNotFound(err) {
 			candles, err = &tinvest.Candles{}, nil
 			notFound++

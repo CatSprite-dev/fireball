@@ -3,7 +3,9 @@ import {ref} from 'vue'
 import OverviewPage from './components/overview/OverviewPage.vue'
 import AccountsFilter from './components/overview/AccountsFilter.vue'
 import PeriodSwitch from './components/overview/PeriodSwitch.vue'
+import TokenScreen from './components/TokenScreen.vue'
 import {day} from './format'
+import {connected} from './data'
 
 const tabs = ['Обзор', 'Пропорции', 'Как считается'] as const
 const tab = ref<(typeof tabs)[number]>('Обзор')
@@ -17,6 +19,9 @@ const asOf = ref('')
 </script>
 
 <template>
+  <!-- Брокер не подключён — вместо окна ввод токена. -->
+  <TokenScreen v-if="connected === false" @connected="connected = true" />
+  <template v-else>
   <!-- Шапка — полоса под кнопками окна macOS: окно тянется за её фон, кнопки и списки таскать нельзя. -->
   <header class="header">
     <div class="cell brand">
@@ -59,6 +64,7 @@ const asOf = ref('')
     <OverviewPage v-if="tab === 'Обзор'" :accountIDs="accountIDs" :period="period" @as-of="d => (asOf = d)" />
     <div v-else class="empty">Раздел «{{ tab }}» пока не готов.</div>
   </main>
+  </template>
 </template>
 
 <style scoped>

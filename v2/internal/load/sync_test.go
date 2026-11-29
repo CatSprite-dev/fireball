@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/CatSprite-dev/fireball/v2/internal/store"
-	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
 )
 
 // fakeTransport подменяет сеть клиента tinvest: запоминает вызванные методы и отвечает respond.
@@ -43,8 +42,38 @@ func syncWith(t *testing.T, transport *fakeTransport) ([]string, error) {
 	}
 	t.Cleanup(func() { st.Close() })
 
-	err = New(tinvest.New("token", logger), st, "RUB", logger).Sync(ctx)
+	l := New(st, "RUB", logger)
+	l.UseToken("token")
+	err = l.Sync(ctx)
 	return transport.methods, err
+}
+
+func TestSyncWithoutToken(t *testing.T) {
+	transport := &fakeTransport{respond: func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("сеть не должна вызываться")
+	}}
+	saved := http.DefaultTransport
+	http.DefaultTransport = transport
+	t.Cleanup(func() { http.DefaultTransport = saved })
+
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "fireball.db"), logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	l := New(st, "RUB", logger)
+	if l.Connected() {
+		t.Fatal("без токена Connected = true")
+	}
+	if err := l.Sync(ctx); !errors.Is(err, ErrNoToken) {
+		t.Fatalf("err = %v, want ErrNoToken", err)
+	}
+	if len(transport.methods) != 0 {
+		t.Errorf("без токена были запросы: %v", transport.methods)
+	}
 }
 
 func TestSyncStopsWithoutNetwork(t *testing.T) {

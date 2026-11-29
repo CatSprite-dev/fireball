@@ -15,7 +15,7 @@ var excludedAccountTypes = map[string]bool{
 
 // syncAccounts сохраняет в базу все счета брокера как есть, без фильтра.
 func (l *Loader) syncAccounts(ctx context.Context) error {
-	accounts, err := l.client.GetAccounts(ctx, tinvest.AccountStatusAll)
+	accounts, err := l.api().GetAccounts(ctx, tinvest.AccountStatusAll)
 	if err != nil {
 		return fmt.Errorf("get accounts: %w", err)
 	}

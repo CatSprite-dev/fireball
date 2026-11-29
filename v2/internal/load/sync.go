@@ -11,11 +11,14 @@ import (
 	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
 )
 
-// Sync обновляет базу у брокера и ничего не возвращает, кроме ошибки.
+// Sync обновляет базу у брокера и ничего не возвращает, кроме ошибки. Без клиента брокера — ErrNoToken.
 // Ошибка брокера в одной таблице не останавливает остальные; общая ошибка — только если не удалось ничего.
 // Если первый шаг (счета) не дошёл до брокера по сети, остальные шаги не запускаются:
 // без сети каждый из них упёрся бы в те же повторы клиента.
 func (l *Loader) Sync(ctx context.Context) error {
+	if !l.Connected() {
+		return ErrNoToken
+	}
 	start := time.Now()
 	steps := []struct {
 		table string
@@ -32,7 +35,7 @@ func (l *Loader) Sync(ctx context.Context) error {
 	var errs []error
 	for i, step := range steps {
 		err := step.sync(ctx)
-		if i == 0 && isNetworkError(err) {
+		if i == 0 && IsNetworkError(err) {
 			return fmt.Errorf("sync stopped after %s, broker unreachable (%s): %w", step.table, time.Since(start).Round(time.Millisecond), err)
 		}
 		if err != nil {
@@ -47,9 +50,9 @@ func (l *Loader) Sync(ctx context.Context) error {
 	return nil
 }
 
-// isNetworkError — запрос не дошёл до брокера: нет соединения, DNS, таймаут. Ответ брокера
+// IsNetworkError — запрос не дошёл до брокера: нет соединения, DNS, таймаут. Ответ брокера
 // с HTTP-статусом (tinvest.APIError) — не сетевая ошибка.
-func isNetworkError(err error) bool {
+func IsNetworkError(err error) bool {
 	if err == nil {
 		return false
 	}

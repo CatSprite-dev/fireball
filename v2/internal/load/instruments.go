@@ -29,14 +29,14 @@ func (l *Loader) syncInstruments(ctx context.Context) error {
 	now := time.Now()
 	var errs []error
 
-	currencies, err := l.client.GetCurrencies(ctx, tinvest.InstrumentStatusAll)
+	currencies, err := l.api().GetCurrencies(ctx, tinvest.InstrumentStatusAll)
 	if err != nil {
 		errs = append(errs, fmt.Errorf("currencies: %w", err))
 	} else if err := saveInstrumentsOf(ctx, l.st, kindCurrency, currencies, func(c tinvest.Currency) string { return c.UID }, now); err != nil {
 		return err
 	}
 
-	indicatives, err := l.client.GetIndicatives(ctx)
+	indicatives, err := l.api().GetIndicatives(ctx)
 	if err != nil {
 		errs = append(errs, fmt.Errorf("indicatives: %w", err))
 	} else if err := saveInstrumentsOf(ctx, l.st, kindIndicative, indicatives, func(i tinvest.Indicative) string { return i.UID }, now); err != nil {
@@ -50,7 +50,7 @@ func (l *Loader) syncInstruments(ctx context.Context) error {
 	var rows []store.Instrument
 	notFound, failed := 0, 0
 	for _, uid := range missing {
-		inst, err := l.client.GetInstrumentBy(ctx, tinvest.InstrumentIDUID, "", uid)
+		inst, err := l.api().GetInstrumentBy(ctx, tinvest.InstrumentIDUID, "", uid)
 		if isNotFound(err) {
 			rows = append(rows, store.Instrument{UID: uid, Kind: kindInstrument, FetchedAt: now, NotFound: true})
 			notFound++

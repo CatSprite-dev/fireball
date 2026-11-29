@@ -45,7 +45,7 @@ func (l *Loader) syncAccrued(ctx context.Context) error {
 			from = day.AddDate(0, 0, -accruedOverlap)
 		}
 
-		list, err := l.client.GetAccruedInterests(ctx, uid, from, now)
+		list, err := l.api().GetAccruedInterests(ctx, uid, from, now)
 		if isNotFound(err) {
 			notFound++
 			continue

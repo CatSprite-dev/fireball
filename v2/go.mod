@@ -9,10 +9,13 @@ require (
 
 require (
 	github.com/shopspring/decimal v1.6.0
+	github.com/zalando/go-keyring v0.2.6
 	golang.org/x/sync v0.24.0
 )
 
 require (
+	al.essio.dev/pkg/shellescape v1.6.0 // indirect
+	github.com/danieljoos/wincred v1.2.3 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect

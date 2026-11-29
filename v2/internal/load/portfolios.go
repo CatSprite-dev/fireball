@@ -23,7 +23,7 @@ func (l *Loader) syncPortfolios(ctx context.Context) error {
 		if acc.Status == string(tinvest.AccountStatusClosed) {
 			continue
 		}
-		p, err := l.client.GetPortfolio(ctx, acc.ID, l.base)
+		p, err := l.api().GetPortfolio(ctx, acc.ID, l.base)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("account %s: %w", acc.ID, err))
 			continue

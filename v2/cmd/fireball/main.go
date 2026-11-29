@@ -24,7 +24,6 @@ import (
 	"github.com/CatSprite-dev/fireball/v2/internal/series"
 	"github.com/CatSprite-dev/fireball/v2/internal/snapshot"
 	"github.com/CatSprite-dev/fireball/v2/internal/store"
-	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
 )
 
 const baseCurrency = "RUB"
@@ -58,8 +57,6 @@ func run(logger *slog.Logger) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 
-	client := tinvest.New(token, logger)
-
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
 		return fmt.Errorf("create db dir: %w", err)
 	}
@@ -69,9 +66,12 @@ func run(logger *slog.Logger) error {
 	}
 	defer st.Close()
 
-	loader := load.New(client, st, baseCurrency, logger)
+	loader := load.New(st, baseCurrency, logger)
+	if token != "" {
+		loader.UseToken(token)
+	}
 
-	// Тот же путь, что у окна: брокер → база, потом снимок из базы.
+	// Тот же путь, что у окна: брокер → база, потом данные из базы.
 	if err := loader.Sync(ctx); err != nil {
 		logger.Warn("sync failed, using stored data", "error", err)
 	}

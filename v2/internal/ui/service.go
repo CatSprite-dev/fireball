@@ -3,12 +3,16 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net/http"
+	"sync"
 	"sync/atomic"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/CatSprite-dev/fireball/v2/internal/load"
+	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
 )
 
 // ErrNotReady — данных ещё нет. Окно до первых данных методы данных не вызывает (см. Ready),
@@ -19,35 +23,47 @@ var ErrNotReady = errors.New("data not ready")
 const EventDataUpdated = "data:updated"
 
 // Source — откуда сервис берёт данные: Sync обновляет базу у брокера, Read собирает данные из базы.
+// Connect проверяет токен и подключает брокера; Connected — подключён ли он.
 type Source interface {
 	Sync(ctx context.Context) error
 	Read(ctx context.Context) (*load.Data, error)
+	Connect(ctx context.Context, token string) error
+	Connected() bool
 }
 
 // PortfolioService — сервис портфеля для окна. Держит текущие данные: методы окна читают
 // их без блокировок, после синхронизации новые данные подменяют старые целиком.
 type PortfolioService struct {
-	source Source
-	base   string
-	logger *slog.Logger
-	data   atomic.Pointer[load.Data]
-	notify func() // сообщает окну о новых данных; в ServiceStartup — событие Wails
+	source    Source
+	saveToken func(token string) error // сохраняет проверенный токен; передаётся из main
+	base      string
+	logger    *slog.Logger
+	data      atomic.Pointer[load.Data]
+	notify    func() // сообщает окну о новых данных; в ServiceStartup — событие Wails
+
+	// lifetime — ctx из ServiceStartup: живёт, пока открыто приложение. На нём идёт фоновая
+	// загрузка после SetToken: ctx вызова из окна отменяется, как только метод вернул ответ.
+	lifetime   atomic.Pointer[context.Context]
+	refreshing sync.Mutex // одна синхронизация за раз
 }
 
-// NewPortfolioService — сервис портфеля поверх источника данных source.
-func NewPortfolioService(source Source, base string, logger *slog.Logger) *PortfolioService {
-	return &PortfolioService{source: source, base: base, logger: logger, notify: func() {}}
+// NewPortfolioService — сервис портфеля поверх источника данных source;
+// saveToken сохраняет токен, проверенный в SetToken.
+func NewPortfolioService(source Source, saveToken func(string) error, base string, logger *slog.Logger) *PortfolioService {
+	return &PortfolioService{source: source, saveToken: saveToken, base: base, logger: logger, notify: func() {}}
 }
 
 // ServiceStartup вызывается Wails при запуске приложения. Окно не ждёт данных:
 // данные собираются в фоне, ctx отменяется при закрытии приложения.
 func (s *PortfolioService) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
+	s.lifetime.Store(&ctx)
 	s.notify = func() { application.Get().Event.Emit(EventDataUpdated) }
 	go s.start(ctx)
 	return nil
 }
 
-// start — сначала данные из того, что уже есть в базе, потом синхронизация и новые данные.
+// start — сначала данные из того, что уже есть в базе, потом, если брокер подключён,
+// синхронизация и новые данные. Без токена окно покажет ввод токена, Sync не запускается.
 func (s *PortfolioService) start(ctx context.Context) {
 	if d, err := s.source.Read(ctx); err != nil {
 		s.logger.Warn("read before sync failed", "error", err)
@@ -55,12 +71,50 @@ func (s *PortfolioService) start(ctx context.Context) {
 		s.data.Store(d)
 		s.notify()
 	}
-	s.refresh(ctx)
+	if s.source.Connected() {
+		s.refresh(ctx)
+	}
+}
+
+// Connected — подключён ли брокер. Нет — окно показывает ввод токена.
+func (s *PortfolioService) Connected() bool { return s.source.Connected() }
+
+// SetToken проверяет токен у брокера, сохраняет его и запускает загрузку в фоне.
+// Ошибка — понятным текстом для окна; токен в ней не встречается.
+func (s *PortfolioService) SetToken(ctx context.Context, token string) error {
+	if err := s.source.Connect(ctx, token); err != nil {
+		s.logger.Warn("connect failed", "error", err)
+		return connectError(err)
+	}
+	if err := s.saveToken(token); err != nil {
+		s.logger.Warn("token not saved, it will be asked again on next start", "error", err)
+	}
+
+	background := context.Background()
+	if life := s.lifetime.Load(); life != nil {
+		background = *life
+	}
+	go s.refresh(background)
+	return nil
+}
+
+// connectError — ошибка подключения текстом для окна.
+func connectError(err error) error {
+	var apiErr *tinvest.APIError
+	if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden) {
+		return errors.New("Токен не подошёл")
+	}
+	if load.IsNetworkError(err) {
+		return errors.New("Нет связи с брокером, проверьте интернет")
+	}
+	return fmt.Errorf("Не удалось подключиться к брокеру: %w", err)
 }
 
 // refresh обновляет базу у брокера и собирает новые данные. Если синхронизация не удалась,
 // данные собираются из того, что есть в базе; если собрать не удалось — остаются старые.
 func (s *PortfolioService) refresh(ctx context.Context) {
+	s.refreshing.Lock()
+	defer s.refreshing.Unlock()
 	if err := s.source.Sync(ctx); err != nil {
 		s.logger.Warn("sync failed, using stored data", "error", err)
 	}
