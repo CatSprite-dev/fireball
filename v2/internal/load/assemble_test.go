@@ -45,7 +45,7 @@ func TestAssemble(t *testing.T) {
 		// акция в долларах: 11.
 		"a-uid": {candle(5, "11")},
 		// облигация в процентах от номинала: 101%.
-		"b-uid":     {candle(5, "101")},
+		"b-uid":      {candle(5, "101")},
 		"index-uid":  {candle(5, "3000")},
 		"rusfar-uid": {candle(2, "2500"), candle(5, "2501.5")},
 	}
