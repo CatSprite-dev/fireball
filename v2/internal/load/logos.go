@@ -11,7 +11,7 @@ import (
 	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
 )
 
-// syncLogos докачивает логотипы позиций из каталога, которых ещё нет в базе.
+// syncLogos докачивает логотипы позиций из каталога и инструментов из целей, которых ещё нет в базе.
 // Скачанные не обновляются; которых у брокера нет — запрашиваются снова не раньше чем через notFoundRetry.
 func (l *Loader) syncLogos(ctx context.Context) error {
 	b, err := l.readBook(ctx)
@@ -22,6 +22,11 @@ func (l *Loader) syncLogos(ctx context.Context) error {
 	for _, entry := range b.catalog(l.base) {
 		if entry.Logo != "" && !slices.Contains(names, entry.Logo) {
 			names = append(names, entry.Logo)
+		}
+	}
+	for _, name := range b.targetLogos() {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
 		}
 	}
 	slices.Sort(names)

@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -71,4 +73,20 @@ func (s *Store) Exchange(ctx context.Context, kind string) ([]ExchangeItem, erro
 		return nil, fmt.Errorf("read exchange %s: %w", kind, err)
 	}
 	return items, nil
+}
+
+// ExchangeItem возвращает бумагу справочника биржи по uid; false — такой нет.
+func (s *Store) ExchangeItem(ctx context.Context, uid string) (ExchangeItem, bool, error) {
+	var it ExchangeItem
+	var fetched int64
+	err := s.conn.QueryRowContext(ctx, "SELECT uid, kind, raw, fetched_at FROM exchange WHERE uid = ?", uid).
+		Scan(&it.UID, &it.Kind, &it.Raw, &fetched)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ExchangeItem{}, false, nil
+	}
+	if err != nil {
+		return ExchangeItem{}, false, fmt.Errorf("exchange %s: %w", uid, err)
+	}
+	it.FetchedAt = time.Unix(0, fetched).UTC()
+	return it, true, nil
 }

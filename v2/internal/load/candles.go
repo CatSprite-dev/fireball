@@ -36,37 +36,55 @@ func candleRequests(uids []string, start time.Time, syncedTo map[string]time.Tim
 }
 
 // syncCandles докачивает дневные свечи всех нужных расчёту инструментов (book.candleUIDs) с первой
-// операции минус historyLead дней и после каждого инструмента записывает
-// в sync_state сегодняшний день — даже если свечей не пришло или брокер инструмента не знает:
-// бумаги без торгов не запрашиваются каждый раз с начала.
+// операции минус historyLead дней, а инструментов и валют из целей вне книги (book.targetCandleUIDs) —
+// за targetHistory дней, если они ещё не качались.
 func (l *Loader) syncCandles(ctx context.Context) error {
 	b, err := l.readBook(ctx)
 	if err != nil {
 		return err
 	}
-	first := b.firstDay()
-	if first.IsZero() {
-		return nil
-	}
-
-	states, err := l.st.SyncStates(ctx, candlesSource)
+	syncedTo, err := l.candlesSyncedTo(ctx)
 	if err != nil {
 		return err
+	}
+	now := time.Now()
+	return l.downloadCandles(ctx, b.candlePlan(l.base, syncedTo, now), now)
+}
+
+// candlePlan — какие свечи докачать: инструменты книги с первой операции минус historyLead дней,
+// инструменты и валюты целей вне книги — с recentStart. Уже скачанные — от synced_to (candleRequests).
+func (b *book) candlePlan(base string, syncedTo map[string]time.Time, now time.Time) []candleRequest {
+	var requests []candleRequest
+	if first := b.firstDay(); !first.IsZero() {
+		requests = candleRequests(b.candleUIDs(base), first.AddDate(0, 0, -historyLead), syncedTo)
+	}
+	return append(requests, candleRequests(b.targetCandleUIDs(base), recentStart(now), syncedTo)...)
+}
+
+// candlesSyncedTo — до какого дня скачаны свечи: uid → день из sync_state.
+func (l *Loader) candlesSyncedTo(ctx context.Context) (map[string]time.Time, error) {
+	states, err := l.st.SyncStates(ctx, candlesSource)
+	if err != nil {
+		return nil, err
 	}
 	syncedTo := make(map[string]time.Time, len(states))
 	for _, st := range states {
 		day, err := time.Parse(time.DateOnly, st.SyncedTo)
 		if err != nil {
-			return fmt.Errorf("sync state %s: %w", st.Key, err)
+			return nil, fmt.Errorf("sync state %s: %w", st.Key, err)
 		}
 		syncedTo[st.Key] = day
 	}
+	return syncedTo, nil
+}
 
-	now := time.Now()
+// downloadCandles скачивает свечи по запросам и после каждого инструмента записывает
+// в sync_state сегодняшний день — даже если свечей не пришло или брокер инструмента не знает:
+// бумаги без торгов не запрашиваются каждый раз с начала.
+func (l *Loader) downloadCandles(ctx context.Context, requests []candleRequest, now time.Time) error {
 	today := series.Day(now).Format(time.DateOnly)
 	var firstErr error
 	saved, notFound, failed := 0, 0, 0
-	requests := candleRequests(b.candleUIDs(l.base), first.AddDate(0, 0, -historyLead), syncedTo)
 	for _, req := range requests {
 		candles, err := l.api().GetCandles(ctx, req.UID, req.From, now, tinvest.CandleIntervalDay)
 		if isNotFound(err) {

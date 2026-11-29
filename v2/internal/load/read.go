@@ -9,7 +9,7 @@ import (
 )
 
 // Read собирает данные только из базы, без запросов к брокеру: книга, окно истории
-// (с первой операции минус historyLead дней по сегодня), свечи и НКД нужных инструментов, assemble,
+// (с первой операции минус historyLead дней по сегодня), свечи и НКД нужных инструментов и целей, assemble,
 // справочник биржи.
 func (l *Loader) Read(ctx context.Context) (*Data, error) {
 	start := time.Now()
@@ -32,7 +32,7 @@ func (l *Loader) Read(ctx context.Context) (*Data, error) {
 		}
 	}
 	candles := make(map[string][]tinvest.Candle)
-	for _, uid := range b.candleUIDs(l.base) {
+	for _, uid := range append(b.candleUIDs(l.base), b.targetCandleUIDs(l.base)...) {
 		if candles[uid], err = l.readCandles(ctx, uid, from, today); err != nil {
 			return nil, err
 		}

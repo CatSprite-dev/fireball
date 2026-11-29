@@ -16,5 +16,9 @@ export type {
     Point,
     Position,
     PositionTable,
-    Shadow
+    ProportionRow,
+    Proportions,
+    Shadow,
+    Target,
+    TargetInput
 } from "./models.js";

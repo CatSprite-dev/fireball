@@ -60,6 +60,15 @@ export function Positions(accountIDs: string[] | null, period: string): $Cancell
 }
 
 /**
+ * Proportions — план покупок (и продаж перевесов, если allowSells) по целям счёта accountID.
+ * amount — деньги для вложения в рублях строкой; пусто — свободные рубли счёта у брокера.
+ * Позиции счёта вне целей в расчёт не входят: всего = бумаги из целей + деньги.
+ */
+export function Proportions(accountID: string, amount: string, allowSells: boolean): $CancellablePromise<$models.Proportions> {
+    return $Call.ByID(1846458701, accountID, amount, allowSells);
+}
+
+/**
  * Ready — собраны ли данные. До первых данных окно не вызывает методы данных и ждёт EventDataUpdated.
  */
 export function Ready(): $CancellablePromise<boolean> {
@@ -74,9 +83,27 @@ export function Search(accountID: string, query: string): $CancellablePromise<$m
 }
 
 /**
+ * SetTargets сохраняет цели счёта accountID целиком, в их порядке, и в фоне докачивает то, чего им
+ * не хватает (свечи, курсы, логотипы), и собирает новые данные — окно получит data:updated.
+ * Каждая доля — от 0 до 100; сумма не проверяется: человек может быть в середине ввода.
+ * Ошибка — текстом для окна. Обычное обновление не ждёт и не мешает.
+ */
+export function SetTargets(accountID: string, targets: $models.TargetInput[] | null): $CancellablePromise<void> {
+    return $Call.ByID(3174126104, accountID, targets);
+}
+
+/**
  * SetToken проверяет токен у брокера, сохраняет его и запускает загрузку в фоне.
  * Ошибка — понятным текстом для окна; токен в ней не встречается.
  */
 export function SetToken(token: string): $CancellablePromise<void> {
     return $Call.ByID(2815472559, token);
+}
+
+/**
+ * Targets — цели счёта accountID в сохранённом порядке. После SetTargets новые цели видны,
+ * когда придёт data:updated.
+ */
+export function Targets(accountID: string): $CancellablePromise<$models.Target[] | null> {
+    return $Call.ByID(3179771224, accountID);
 }

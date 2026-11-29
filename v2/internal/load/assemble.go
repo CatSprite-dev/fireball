@@ -18,10 +18,11 @@ import (
 
 // assemble собирает данные для расчётов из книги и уже прочитанных свечей и НКД (uid → записи брокера):
 // курсы валют, суммы событий в базовой валюте, ноги обмена, цены позиций, номиналы облигаций, индексы,
-// деньги у брокера по счетам, каталог (логотипы — только скачанные). Без базы и сети; книгу не меняет.
+// деньги у брокера по счетам, каталог (логотипы — только скачанные), цели и последние цены их инструментов.
+// Без базы и сети; книгу не меняет.
 func assemble(b *book, candles map[string][]tinvest.Candle, accrued map[string][]tinvest.AccruedInterest, base string, today time.Time) (*Data, error) {
 	events := slices.Clone(b.events)
-	rates, err := assembleRates(events, b.cur, candles, base)
+	rates, err := assembleRates(neededCurrencies(events, b.cur, base), b.targetCurrencies(base), b.cur, candles, base)
 	if err != nil {
 		return nil, fmt.Errorf("rates: %w", err)
 	}
@@ -68,13 +69,26 @@ func assemble(b *book, candles map[string][]tinvest.Candle, accrued map[string][
 		}
 	}
 
+	targetPrices := make(map[string]series.Point)
+	for _, uid := range b.targetUIDs() {
+		points, err := convert.ToPoints(candles[uid], decimal.NewFromInt(1))
+		if err != nil {
+			return nil, fmt.Errorf("target prices %s: %w", uid, err)
+		}
+		if len(points) > 0 {
+			targetPrices[uid] = series.Sorted(points)[len(points)-1]
+		}
+	}
+
 	return &Data{
-		Portfolio:  &Portfolio{Accounts: b.accounts, Events: events, Currencies: b.cur, Rates: rates},
-		Market:     &Market{Prices: prices, Bonds: bonds},
-		Indexes:    indexes,
-		BrokerCash: cash,
-		Catalog:    catalog,
-		Today:      today,
+		Portfolio:    &Portfolio{Accounts: b.accounts, Events: events, Currencies: b.cur, Rates: rates},
+		Market:       &Market{Prices: prices, Bonds: bonds},
+		Indexes:      indexes,
+		BrokerCash:   cash,
+		Catalog:      catalog,
+		Targets:      b.targets,
+		TargetPrices: targetPrices,
+		Today:        today,
 	}, nil
 }
 
@@ -101,14 +115,22 @@ func brokerCash(accounts []Account, cur convert.Currencies, base string) (map[st
 	return result, nil
 }
 
-// assembleRates — курсы нужных событиям валют по свечам их биржевых инструментов.
-func assembleRates(events []ledger.Event, cur convert.Currencies, candles map[string][]tinvest.Candle, base string) (*fx.Rates, error) {
-	needed := neededCurrencies(events, cur, base)
-	if len(needed) == 0 {
-		return fx.New(base, nil), nil
+// assembleRates — курсы валют по свечам их биржевых инструментов: needed — нужные событиям,
+// без них данные не собираются; optional — нужные только ценам целей: валюта без биржевого
+// инструмента пропускается, у такой цели просто не будет цены.
+func assembleRates(needed, optional map[string]bool, cur convert.Currencies, candles map[string][]tinvest.Candle, base string) (*fx.Rates, error) {
+	points := make(map[string]series.Series, len(needed)+len(optional))
+	for currency := range optional {
+		instrument, ok := cur.Exchange[currency]
+		if !ok || needed[currency] {
+			continue
+		}
+		currencyPoints, err := convert.ToPoints(candles[instrument.UID], instrument.Nominal)
+		if err != nil {
+			return nil, fmt.Errorf("points %s: %w", currency, err)
+		}
+		points[currency] = currencyPoints
 	}
-
-	points := make(map[string]series.Series, len(needed))
 	for currency := range needed {
 		instrument, ok := cur.Exchange[currency]
 		if !ok {

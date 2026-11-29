@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/shopspring/decimal"
+
+	"github.com/CatSprite-dev/fireball/v2/internal/convert"
 	"github.com/CatSprite-dev/fireball/v2/internal/series"
 	"github.com/CatSprite-dev/fireball/v2/internal/store"
 	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
@@ -32,6 +35,12 @@ type ExchangeEntry struct {
 	Color        string
 	BuyAvailable bool // брокер даёт купить
 	ForQual      bool // только для квалифицированных инвесторов
+
+	// У облигаций — номинал и НКД одной бумаги в валюте номинала (бывает не валютой торгов:
+	// облигация за рубли с номиналом в юанях) на день скачивания справочника; у остальных — пусто.
+	Nominal         decimal.Decimal
+	NominalCurrency string
+	Aci             decimal.Decimal
 }
 
 // exchangeSource — источник справочника биржи в таблице sync_state; ключ — вид бумаг.
@@ -104,55 +113,70 @@ func syncExchangeOf[T any](ctx context.Context, l *Loader, kind string, fetch fu
 
 // readExchange читает справочник биржи из базы. logos — скачанные логотипы: остальные имена стираются.
 func (l *Loader) readExchange(ctx context.Context, logos map[string]bool) ([]ExchangeEntry, error) {
-	shares, err := readExchangeOf[tinvest.Share](ctx, l.st, ExchangeShare)
-	if err != nil {
-		return nil, err
-	}
-	bonds, err := readExchangeOf[tinvest.Bond](ctx, l.st, ExchangeBond)
-	if err != nil {
-		return nil, err
-	}
-	etfs, err := readExchangeOf[tinvest.Etf](ctx, l.st, ExchangeEtf)
-	if err != nil {
-		return nil, err
-	}
-
-	result := make([]ExchangeEntry, 0, len(shares)+len(bonds)+len(etfs))
-	for _, s := range shares {
-		result = append(result, ExchangeEntry{UID: s.UID, Key: s.AssetUID, Ticker: s.Ticker, Name: s.Name, Kind: ExchangeShare,
-			Lot: s.Lot, Currency: s.Currency, Logo: s.Brand.LogoName, Color: s.Brand.LogoBaseColor,
-			BuyAvailable: s.BuyAvailableFlag, ForQual: s.ForQualInvestorFlag})
-	}
-	for _, b := range bonds {
-		result = append(result, ExchangeEntry{UID: b.UID, Key: b.AssetUID, Ticker: b.Ticker, Name: b.Name, Kind: ExchangeBond,
-			Lot: b.Lot, Currency: b.Currency, Logo: b.Brand.LogoName, Color: b.Brand.LogoBaseColor,
-			BuyAvailable: b.BuyAvailableFlag, ForQual: b.ForQualInvestorFlag})
-	}
-	for _, e := range etfs {
-		result = append(result, ExchangeEntry{UID: e.UID, Key: e.AssetUID, Ticker: e.Ticker, Name: e.Name, Kind: ExchangeEtf,
-			Lot: e.Lot, Currency: e.Currency, Logo: e.Brand.LogoName, Color: e.Brand.LogoBaseColor,
-			BuyAvailable: e.BuyAvailableFlag, ForQual: e.ForQualInvestorFlag})
-	}
-	for i := range result {
-		if !logos[result[i].Logo] {
-			result[i].Logo = ""
+	var result []ExchangeEntry
+	for _, kind := range []string{ExchangeShare, ExchangeBond, ExchangeEtf} {
+		items, err := l.st.Exchange(ctx, kind)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range items {
+			entry, err := exchangeEntry(item)
+			if err != nil {
+				return nil, err
+			}
+			if !logos[entry.Logo] {
+				entry.Logo = ""
+			}
+			result = append(result, entry)
 		}
 	}
 	return result, nil
 }
 
-func readExchangeOf[T any](ctx context.Context, st *store.Store, kind string) ([]T, error) {
-	rows, err := st.Exchange(ctx, kind)
-	if err != nil {
-		return nil, err
-	}
-	result := make([]T, 0, len(rows))
-	for _, row := range rows {
-		var item T
-		if err := json.Unmarshal(row.Raw, &item); err != nil {
-			return nil, fmt.Errorf("unmarshal %s %s: %w", kind, row.UID, err)
+// exchangeEntry разбирает запись справочника биржи по её виду.
+func exchangeEntry(item store.ExchangeItem) (ExchangeEntry, error) {
+	switch item.Kind {
+	case ExchangeShare:
+		var s tinvest.Share
+		if err := json.Unmarshal(item.Raw, &s); err != nil {
+			return ExchangeEntry{}, fmt.Errorf("unmarshal share %s: %w", item.UID, err)
 		}
-		result = append(result, item)
+		return ExchangeEntry{UID: s.UID, Key: s.AssetUID, Ticker: s.Ticker, Name: s.Name, Kind: ExchangeShare,
+			Lot: s.Lot, Currency: s.Currency, Logo: s.Brand.LogoName, Color: s.Brand.LogoBaseColor,
+			BuyAvailable: s.BuyAvailableFlag, ForQual: s.ForQualInvestorFlag}, nil
+	case ExchangeBond:
+		var b tinvest.Bond
+		if err := json.Unmarshal(item.Raw, &b); err != nil {
+			return ExchangeEntry{}, fmt.Errorf("unmarshal bond %s: %w", item.UID, err)
+		}
+		nominal, err := moneyOrZero(b.Nominal)
+		if err != nil {
+			return ExchangeEntry{}, fmt.Errorf("bond %s nominal: %w", b.UID, err)
+		}
+		aci, err := moneyOrZero(b.AciValue)
+		if err != nil {
+			return ExchangeEntry{}, fmt.Errorf("bond %s aci: %w", b.UID, err)
+		}
+		return ExchangeEntry{UID: b.UID, Key: b.AssetUID, Ticker: b.Ticker, Name: b.Name, Kind: ExchangeBond,
+			Lot: b.Lot, Currency: b.Currency, Logo: b.Brand.LogoName, Color: b.Brand.LogoBaseColor,
+			BuyAvailable: b.BuyAvailableFlag, ForQual: b.ForQualInvestorFlag,
+			Nominal: nominal, NominalCurrency: b.Nominal.Currency, Aci: aci}, nil
+	case ExchangeEtf:
+		var e tinvest.Etf
+		if err := json.Unmarshal(item.Raw, &e); err != nil {
+			return ExchangeEntry{}, fmt.Errorf("unmarshal etf %s: %w", item.UID, err)
+		}
+		return ExchangeEntry{UID: e.UID, Key: e.AssetUID, Ticker: e.Ticker, Name: e.Name, Kind: ExchangeEtf,
+			Lot: e.Lot, Currency: e.Currency, Logo: e.Brand.LogoName, Color: e.Brand.LogoBaseColor,
+			BuyAvailable: e.BuyAvailableFlag, ForQual: e.ForQualInvestorFlag}, nil
 	}
-	return result, nil
+	return ExchangeEntry{}, fmt.Errorf("exchange %s: unknown kind %q", item.UID, item.Kind)
+}
+
+// moneyOrZero — сумма брокера числом; пустая (брокер поле не прислал, у части облигаций нет НКД) — 0.
+func moneyOrZero(m tinvest.MoneyValue) (decimal.Decimal, error) {
+	if m.Units == "" && m.Nano == 0 {
+		return decimal.Zero, nil
+	}
+	return convert.ToDecimal(m.Units, m.Nano)
 }

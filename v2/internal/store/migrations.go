@@ -62,6 +62,14 @@ var migrations = []string{
 		raw        TEXT NOT NULL,
 		fetched_at INTEGER NOT NULL
 	) STRICT`,
+	`CREATE TABLE targets (
+		account_id TEXT NOT NULL,
+		key        TEXT NOT NULL,
+		uid        TEXT NOT NULL,
+		weight     TEXT NOT NULL,
+		position   INTEGER NOT NULL,
+		PRIMARY KEY (account_id, key)
+	) STRICT`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

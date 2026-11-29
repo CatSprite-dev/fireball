@@ -55,7 +55,7 @@ func positionRows(key string, kind ledger.InstrumentKind, history ledger.History
 		price, ok := prices.At(d)
 		nkd := decimal.Zero
 		if ok && kind == ledger.InstrumentBond {
-			price, nkd, ok = bondPrice(price, bond, d)
+			price, nkd, ok = BondPrice(price, bond, d)
 		}
 		if !ok {
 			if inGap {
@@ -101,9 +101,9 @@ func cashRows(base string, cash ledger.History, from, to time.Time) []Row {
 	return rows
 }
 
-// bondPrice — цена облигации в рублях из цены в процентах от номинала и НКД на день d.
+// BondPrice — цена облигации в рублях из цены в процентах от номинала и НКД на день d.
 // false — номинала на этот день нет, оценить нельзя.
-func bondPrice(percent series.Point, bond Bond, d time.Time) (series.Point, decimal.Decimal, bool) {
+func BondPrice(percent series.Point, bond Bond, d time.Time) (series.Point, decimal.Decimal, bool) {
 	nominal, ok := bond.Nominal.At(d)
 	if !ok {
 		return series.Point{}, decimal.Zero, false

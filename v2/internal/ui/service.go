@@ -24,11 +24,14 @@ const EventDataUpdated = "data:updated"
 
 // Source — откуда сервис берёт данные: Sync обновляет базу у брокера, Read собирает данные из базы.
 // Connect проверяет токен и подключает брокера; Connected — подключён ли он.
+// SaveTargets заменяет цели Пропорций счёта; SyncTargets докачивает только то, чего им не хватает.
 type Source interface {
 	Sync(ctx context.Context) error
 	Read(ctx context.Context) (*load.Data, error)
 	Connect(ctx context.Context, token string) error
 	Connected() bool
+	SaveTargets(ctx context.Context, accountID string, targets []load.Target) error
+	SyncTargets(ctx context.Context, accountID string) error
 }
 
 // PortfolioService — сервис портфеля для окна. Держит текущие данные: методы окна читают
@@ -45,6 +48,14 @@ type PortfolioService struct {
 	// загрузка после SetToken: ctx вызова из окна отменяется, как только метод вернул ответ.
 	lifetime   atomic.Pointer[context.Context]
 	refreshing sync.Mutex // одна синхронизация за раз
+	targeting  sync.Mutex // одна докачка для целей за раз; с refreshing не связана
+
+	// Снимки собирают и refresh, и докачка для целей, одновременно. Read, начатый позже, видит в базе
+	// всё, что видел начатый раньше: поэтому снимок подменяется, только если его Read начат позже
+	// уже показанного (номер reads), иначе медленный старый Read затёр бы новые цели.
+	reads      atomic.Int64
+	publishing sync.Mutex
+	published  int64
 }
 
 // NewPortfolioService — сервис портфеля поверх источника данных source;
@@ -65,11 +76,8 @@ func (s *PortfolioService) ServiceStartup(ctx context.Context, _ application.Ser
 // start — сначала данные из того, что уже есть в базе, потом, если брокер подключён,
 // синхронизация и новые данные. Без токена окно покажет ввод токена, Sync не запускается.
 func (s *PortfolioService) start(ctx context.Context) {
-	if d, err := s.source.Read(ctx); err != nil {
+	if err := s.publish(ctx); err != nil {
 		s.logger.Warn("read before sync failed", "error", err)
-	} else {
-		s.data.Store(d)
-		s.notify()
 	}
 	if s.source.Connected() {
 		s.refresh(ctx)
@@ -90,12 +98,16 @@ func (s *PortfolioService) SetToken(ctx context.Context, token string) error {
 		s.logger.Warn("token not saved, it will be asked again on next start", "error", err)
 	}
 
-	background := context.Background()
-	if life := s.lifetime.Load(); life != nil {
-		background = *life
-	}
-	go s.refresh(background)
+	go s.refresh(s.background())
 	return nil
+}
+
+// background — ctx для работы в фоне после ответа окну: lifetime, а до ServiceStartup (в тестах) — Background.
+func (s *PortfolioService) background() context.Context {
+	if life := s.lifetime.Load(); life != nil {
+		return *life
+	}
+	return context.Background()
 }
 
 // connectError — ошибка подключения текстом для окна.
@@ -118,13 +130,28 @@ func (s *PortfolioService) refresh(ctx context.Context) {
 	if err := s.source.Sync(ctx); err != nil {
 		s.logger.Warn("sync failed, using stored data", "error", err)
 	}
+	if err := s.publish(ctx); err != nil {
+		s.logger.Error("read failed, keeping previous data", "error", err)
+	}
+}
+
+// publish собирает данные из базы и показывает их окну, если за это время не показали снимок,
+// собранный позже. Ошибка Read — данные остаются прежними.
+func (s *PortfolioService) publish(ctx context.Context) error {
+	seq := s.reads.Add(1)
 	d, err := s.source.Read(ctx)
 	if err != nil {
-		s.logger.Error("read failed, keeping previous data", "error", err)
-		return
+		return err
 	}
+	s.publishing.Lock()
+	defer s.publishing.Unlock()
+	if seq < s.published {
+		return nil
+	}
+	s.published = seq
 	s.data.Store(d)
 	s.notify()
+	return nil
 }
 
 // Ready — собраны ли данные. До первых данных окно не вызывает методы данных и ждёт EventDataUpdated.

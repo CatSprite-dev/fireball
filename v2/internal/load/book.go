@@ -20,7 +20,7 @@ const historyLead = 45
 
 // book — всё, что лежит в базе, разобранное до событий: счета с операциями и портфелями,
 // события в валюте операций (без курсов и без ног обмена — их добавляет assemble),
-// справочник валют, инструменты из операций и uid индексов.
+// справочник валют, инструменты из операций, uid индексов и цели Пропорций.
 type book struct {
 	accounts    []Account
 	events      []ledger.Event
@@ -29,6 +29,9 @@ type book struct {
 	instruments map[string]tinvest.Instrument
 	indexUIDs   map[string]string // тикер индекса → uid
 	logos       map[string]bool   // имена логотипов, которые уже скачаны
+
+	targets       map[string][]Target      // ID счёта → цели Пропорций
+	targetEntries map[string]ExchangeEntry // uid инструмента из целей → карточка справочника биржи
 }
 
 // readBook — единственный путь «база → события»: его используют и Read, и синхронизация.
@@ -90,9 +93,14 @@ func (l *Loader) readBook(ctx context.Context) (*book, error) {
 	if err != nil {
 		return nil, err
 	}
+	targets, targetEntries, err := l.readTargets(ctx)
+	if err != nil {
+		return nil, err
+	}
 	return &book{
 		accounts: data, events: events, cur: cur, currencies: currencies,
 		instruments: instruments, indexUIDs: indexUIDs, logos: logos,
+		targets: targets, targetEntries: targetEntries,
 	}, nil
 }
 

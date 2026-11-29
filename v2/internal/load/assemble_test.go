@@ -35,9 +35,17 @@ func TestAssemble(t *testing.T) {
 		events: []ledger.Event{deposit, buy("a", ledger.InstrumentShare, "-100", "USD"), buy("b", ledger.InstrumentBond, "-1000", "RUB")},
 		cur: convert.Currencies{Exchange: map[string]convert.CurrencyInstrument{
 			"USD": {UID: "usd-tom", Nominal: decimal.NewFromInt(1)},
+			"CNY": {UID: "cny-tom", Nominal: decimal.NewFromInt(1)},
+			"HKD": {UID: "hkd-tom", Nominal: decimal.NewFromInt(1)},
 		}},
 		instruments: map[string]tinvest.Instrument{"a-uid": {UID: "a-uid", Currency: "usd"}},
 		indexUIDs:   map[string]string{"MCFTR": "index-uid", "RUSFARIND": "rusfar-uid"},
+		// в целях бумага в юанях, которой нет в книге, и бумага в валюте без биржевого инструмента.
+		targets: map[string][]Target{"acc": {{Key: "c", UID: "c-uid", Weight: "50"}, {Key: "z", UID: "z-uid", Weight: "50"}}},
+		targetEntries: map[string]ExchangeEntry{
+			"c-uid": {UID: "c-uid", Key: "c", Kind: ExchangeShare, Currency: "cny"},
+			"z-uid": {UID: "z-uid", Key: "z", Kind: ExchangeShare, Currency: "xau"},
+		},
 	}
 	candles := map[string][]tinvest.Candle{
 		// доллар: 90 до покупки, 100 через два дня.
@@ -48,6 +56,8 @@ func TestAssemble(t *testing.T) {
 		"b-uid":      {candle(5, "101")},
 		"index-uid":  {candle(5, "3000")},
 		"rusfar-uid": {candle(2, "2500"), candle(5, "2501.5")},
+		"cny-tom":    {candle(4, "11.5")},
+		"c-uid":      {candle(4, "40"), candle(3, "39")},
 	}
 	accrued := map[string][]tinvest.AccruedInterest{
 		"b-uid": {
@@ -96,6 +106,21 @@ func TestAssemble(t *testing.T) {
 	money := d.Indexes["RUSFARIND"]
 	if len(money) != 2 || !money[1].Value.Equal(decimal.RequireFromString("2501.5")) {
 		t.Errorf("RUSFARIND = %v, want две точки, последняя 2501.5", money)
+	}
+	// цель: последняя свеча в валюте торгов и курс её валюты; валюта без инструмента не ломает данные.
+	if p := d.TargetPrices["c-uid"]; !p.Date.Equal(day(4)) || !p.Value.Equal(decimal.NewFromInt(40)) {
+		t.Errorf("цена цели c = %+v, want 40 на 4 марта", p)
+	}
+	if _, ok := d.TargetPrices["z-uid"]; ok {
+		t.Error("у цели z без свечей есть цена")
+	}
+	rate, err := d.Portfolio.Rates.Rate("CNY", day(5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("курс CNY", rate, decimal.RequireFromString("11.5"))
+	if len(d.Targets["acc"]) != 2 {
+		t.Errorf("цели = %+v", d.Targets)
 	}
 	if !d.Today.Equal(day(5)) {
 		t.Errorf("today = %s", d.Today)

@@ -324,6 +324,100 @@ export interface PositionTable {
 }
 
 /**
+ * ProportionRow — строка плана Пропорций. Деньги и проценты — строкой.
+ */
+export interface ProportionRow {
+    "key": string;
+
+    /**
+     * ключ строки в окне
+     */
+    "uid": string;
+    "ticker": string;
+    "name": string;
+    "logo": string;
+    "color": string;
+
+    /**
+     * валюта инструмента: RUB, CNY, USD
+     */
+    "currency": string;
+
+    /**
+     * цель, %, как сохранена
+     */
+    "target": string;
+
+    /**
+     * доля сейчас, % от «всего»: бумаги из целей + деньги
+     */
+    "share": string;
+
+    /**
+     * купить (+) или продать (−) лотов; без плана 0
+     */
+    "lots": number;
+
+    /**
+     * сумма сделки, ₽, со знаком лотов; без плана пусто
+     */
+    "amount": string;
+
+    /**
+     * доля после плана, %; без плана пусто
+     */
+    "shareAfter": string;
+
+    /**
+     * цена лота, ₽; нет цены — пусто
+     */
+    "lotPrice": string;
+
+    /**
+     * день последней свечи "2006-01-02"; нет цены — пусто
+     */
+    "priceDate": string;
+
+    /**
+     * цены ещё нет: свечи не скачаны или нет курса валюты
+     */
+    "noPrice": boolean;
+}
+
+/**
+ * Proportions — план Пропорций по одному счёту. Плана нет (Planned false), если сумма целей
+ * не 100 % (окно пишет «Итого Total %») или у какой-то цели нет цены (NoPrice у строки).
+ */
+export interface Proportions {
+    "rows": ProportionRow[] | null;
+
+    /**
+     * сумма целей, %: "100", "95"
+     */
+    "total": string;
+
+    /**
+     * план построен
+     */
+    "planned": boolean;
+
+    /**
+     * деньги для вложения, ₽
+     */
+    "cash": string;
+
+    /**
+     * в бумаги уходит: деньги − сдача; без плана пусто
+     */
+    "invested": string;
+
+    /**
+     * сдача; без плана пусто
+     */
+    "leftover": string;
+}
+
+/**
  * Shadow — реальная линия и её тень в индексе.
  */
 export interface Shadow {
@@ -334,4 +428,49 @@ export interface Shadow {
      * реальная минус тень на последнюю дату, ₽
      */
     "diff": string;
+}
+
+/**
+ * Target — цель Пропорций для окна.
+ */
+export interface Target {
+    "key": string;
+    "uid": string;
+
+    /**
+     * доля в процентах, как сохранена
+     */
+    "weight": string;
+
+    /**
+     * тикер из справочника биржи; инструмента там нет — из каталога или ключ
+     */
+    "ticker": string;
+    "name": string;
+
+    /**
+     * адрес картинки "/logos/…"; пусто — логотипа нет или он не скачан
+     */
+    "logo": string;
+    "color": string;
+
+    /**
+     * валюта инструмента: RUB, CNY, USD
+     */
+    "currency": string;
+
+    /**
+     * share, bond, etf
+     */
+    "kind": string;
+}
+
+/**
+ * TargetInput — цель Пропорций из окна: бумага (ключ позиции), выбранный инструмент и доля в процентах
+ * строкой, как ввёл человек: "33.33" или "33,33"; пусто — долю ещё не ввели.
+ */
+export interface TargetInput {
+    "key": string;
+    "uid": string;
+    "weight": string;
 }
