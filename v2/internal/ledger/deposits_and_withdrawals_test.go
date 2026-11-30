@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/shopspring/decimal"
+
+	"github.com/CatSprite-dev/fireball/v2/internal/series"
 )
 
 func TestDepositsAndWithdrawals(t *testing.T) {
@@ -74,4 +76,40 @@ func TestDepositsAndWithdrawalsInternalTransfer(t *testing.T) {
 			t.Errorf("out = %+v, want one point -150000", out)
 		}
 	})
+}
+
+// Налог — внешний поток, как вывод: доходность до налогов. Пример — «Инвесткопилка»: корректировка
+// налога 67 ₽ в 00:00:01 по Москве 13.01.2025 и пополнение 85,02 в тот же день; 14.01 — возврат налога 10.
+func TestDepositsAndWithdrawalsTaxes(t *testing.T) {
+	at := func(kind OperationKind, amount string, day, hour int) Event {
+		e := ev("", "", kind, "", amount, "")
+		e.Date = time.Date(2025, time.January, day, hour, 0, 1, 0, moscow)
+		return e
+	}
+	events := []Event{
+		at(KindTax, "-67", 13, 0),
+		at(KindDeposit, "85.02", 13, 20),
+		at(KindTax, "10", 14, 9),
+		// налог с дивиденда (с бумагой) — тоже уход.
+		at(KindDividend, "100", 15, 10),
+		at(KindTax, "-13", 15, 10),
+	}
+	day := func(d int) time.Time { return time.Date(2025, time.January, d, 0, 0, 0, 0, time.UTC) }
+	point := func(s series.Series, d int) string {
+		for _, p := range s {
+			if p.Date.Equal(day(d)) {
+				return p.Value.String()
+			}
+		}
+		return "нет"
+	}
+
+	in, out := DepositsAndWithdrawals(events)
+	if point(in, 13) != "85.02" || point(out, 13) != "-67" || point(in, 14) != "10" || point(out, 15) != "-13" || point(in, 15) != "нет" {
+		t.Errorf("in = %+v, out = %+v", in, out)
+	}
+	net := NetDeposits(events)
+	if point(net, 13) != "18.02" || point(net, 14) != "10" || point(net, 15) != "-13" {
+		t.Errorf("net = %+v", net)
+	}
 }

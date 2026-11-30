@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed} from 'vue'
-import type {Charts, Overview, Performance, Point} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
+import type {Comparison, Overview, Point, ValueChart} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
 import HelpMark from '../HelpMark.vue'
 import {day, rub, signedPercent, signedRub, tone} from '../../format'
 import type {ChartMode} from './chartMode'
@@ -8,12 +8,14 @@ import {indexes, indexInfo} from '../../indexes'
 
 // Панель справа от графика: три строки итогов выбранного графика — «моё», «эталон», «дельта».
 // Цифры страница передаёт готовыми; окно их только показывает.
+// «Стоимость» — из value, от индекса не зависит; остальные режимы — сравнение с индексом.
 const props = defineProps<{
   mode: ChartMode
-  charts: Charts | null
+  value: ValueChart | null
+  valueError: string
+  comparison: Comparison | null
+  comparisonError: string
   overview: Overview | null
-  performance: Performance | null
-  error: string
 }>()
 defineEmits<{more: []}>()
 // Выбранный индекс живёт на странице обзора: v-model:index.
@@ -28,19 +30,20 @@ type Row = {label: string; sub: string; value: string; color: string; square: 'm
 type Block = {from: string | undefined; unit: string; rows: Row[]}
 
 const block = computed<Block>(() => {
-  const c = props.charts
+  const c = props.comparison
+  const v = props.value
   const i = indexInfo(index.value)
   switch (props.mode) {
     case 'vsIndex': {
       // Обе линии графика начинаются с одного дня: с начала периода или с первого дня индекса.
-      const from = first(c?.twr)?.date ?? (props.performance?.compareFrom || props.performance?.from)
+      const from = first(c?.twr)?.date ?? (c?.compareFrom || c?.from)
       return {
         from,
         unit: 'в %',
         rows: [
-          {label: 'Портфель, TWR', sub: `с ${day(from)}`, value: signedPercent(last(c?.twr)?.value), color: 'me', square: 'me', help: 'Рост портфеля без влияния пополнений и выводов, с начала графика'},
+          {label: 'Портфель, TWR', sub: `с ${day(from)}`, value: signedPercent(last(c?.twr)?.value), color: 'me', square: 'me', help: 'Рост портфеля без влияния пополнений и выводов, с начала графика. До налогов, как индекс MCFTR: удержанный налог считается выводом денег'},
           {label: i.label, sub: `с ${day(from)}`, value: signedPercent(last(c?.index)?.value), color: 'bench', square: 'bench', help: `Рост ${i.of} за тот же отрезок`},
-          {label: 'Против индекса', sub: 'портфель − индекс', value: signedPercent(props.performance?.vsIndex, ' п.п.'), color: tone(props.performance?.vsIndex), square: 'empty', help: 'TWR минус рост индекса за тот же отрезок, процентные пункты'},
+          {label: 'Против индекса', sub: 'портфель − индекс', value: signedPercent(c?.vsIndex, ' п.п.'), color: tone(c?.vsIndex), square: 'empty', help: 'TWR минус рост индекса за тот же отрезок, процентные пункты'},
         ],
       }
     }
@@ -69,27 +72,30 @@ const block = computed<Block>(() => {
       }
     case 'value':
       return {
-        from: first(c?.value)?.date,
+        from: first(v?.points)?.date,
         unit: 'в рублях',
         rows: [
-          {label: 'На начало периода', sub: `на ${day(first(c?.value)?.date)}`, value: rub(first(c?.value)?.value), color: 'fg', square: 'me', help: 'Стоимость на конец первого дня графика'},
+          {label: 'На начало периода', sub: `на ${day(v?.startDate)}`, value: rub(v?.start), color: 'fg', square: 'me', help: 'Стоимость накануне первого дня периода, как в карточке «Прибыль»: начало + пополнения − выводы + прибыль = конец'},
           {label: 'Пополнения − выводы', sub: 'за период', value: rub(props.overview?.invested), color: 'fg', square: 'dashed', help: 'За период, то же, что «Вложено» в сводке'},
-          {label: 'На конец периода', sub: `на ${day(last(c?.value)?.date)}`, value: rub(last(c?.value)?.value), color: 'fg', square: 'me', help: 'Стоимость на последнюю дату'},
+          {label: 'На конец периода', sub: `на ${day(last(v?.points)?.date)}`, value: rub(last(v?.points)?.value), color: 'fg', square: 'me', help: 'Стоимость на последнюю дату'},
         ],
       }
   }
   return {from: undefined, unit: '', rows: []}
 })
+
+const error = computed(() => (props.mode === 'value' ? props.valueError : props.comparisonError))
 </script>
 
 <template>
   <div class="column">
     <div class="row">
       <span class="caption">
-        <span class="label">Сравнивать с</span>
+        <span class="label">{{ mode === 'value' ? 'Стоимость портфеля' : 'Сравнивать с' }}</span>
         <span class="muted">С {{ day(block.from) }} · {{ block.unit }}</span>
       </span>
-      <span class="choice" role="group" aria-label="Индекс для сравнения">
+      <!-- Индекс выбирается только для сравнения: на стоимость он не влияет. -->
+      <span v-if="mode !== 'value'" class="choice" role="group" aria-label="Индекс для сравнения">
         <button
           v-for="i in indexes"
           :key="i.code"
@@ -115,7 +121,7 @@ const block = computed<Block>(() => {
       <span :class="['number', r.color]">{{ r.value }}</span>
     </div>
 
-    <p class="row muted">{{ indexInfo(index).note }}</p>
+    <p v-if="mode !== 'value'" class="row muted">{{ indexInfo(index).note }}</p>
 
     <button type="button" class="more label" @click="$emit('more')">
       Другие показатели<span aria-hidden="true">›</span>

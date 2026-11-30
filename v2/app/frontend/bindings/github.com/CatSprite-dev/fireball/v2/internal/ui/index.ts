@@ -8,11 +8,11 @@ export {
 
 export type {
     Account,
-    Charts,
+    Comparison,
     Found,
     GroupTotal,
+    Metrics,
     Overview,
-    Performance,
     Point,
     Position,
     PositionTable,
@@ -20,5 +20,6 @@ export type {
     Proportions,
     Shadow,
     Target,
-    TargetInput
+    TargetInput,
+    ValueChart
 } from "./models.js";

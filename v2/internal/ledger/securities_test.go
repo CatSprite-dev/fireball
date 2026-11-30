@@ -79,12 +79,13 @@ func TestSecurityFlows(t *testing.T) {
 			},
 		},
 		{
+			// налог с выплаты — внешний уход денег, не поток бумаги: дивиденд идёт брутто.
 			name: "дивиденд и налог в один день",
 			events: []Event{
 				at(KindDividend, InstrumentShare, "500", msk(6, 10)),
 				at(KindTax, InstrumentShare, "-65", msk(6, 10)),
 			},
-			income: []point{{day(6), "435"}},
+			income: []point{{day(6), "500"}},
 		},
 		{
 			name: "пусто",

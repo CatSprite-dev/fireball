@@ -37,6 +37,7 @@ type Period struct {
 	AccountLevel decimal.Decimal // комиссии и налоги без бумаги за период
 	Invested     decimal.Decimal // пополнения минус выводы за период
 	Unexplained  decimal.Decimal // деньги у брокера минус наши сегодня (см. Unexplained)
+	Start        decimal.Decimal // стоимость накануне периода, без поправки на расхождение
 }
 
 // For — прибыль счетов accountIDs за период с from по today: «на сегодня» минус «накануне from».
@@ -118,6 +119,7 @@ func For(in Input, accountIDs []string, from, today time.Time) (Period, error) {
 			from.Format(time.DateOnly), today.Format(time.DateOnly), profit.StringFixed(2), change.StringFixed(2))
 	}
 	period.Unexplained = Unexplained(in, accountIDs, today)
+	period.Start = startValue
 	return period, nil
 }
 

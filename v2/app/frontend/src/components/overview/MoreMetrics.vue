@@ -1,11 +1,41 @@
 <script setup lang="ts">
-import {onBeforeUnmount, onMounted, ref} from 'vue'
-import type {Performance} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
+import {computed, onBeforeUnmount, onMounted, ref} from 'vue'
+import type {Metrics} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
 import HelpMark from '../HelpMark.vue'
-import {signedPercent, tone} from '../../format'
+import {day, rub, signedPercent, signedRub, tone} from '../../format'
 
 // Панель справа поверх окна: показатели, которым не место на главном экране.
-defineProps<{performance: Performance | null}>()
+// Все — за выбранный период и выбранные счета, с первого дня периода; от индекса не зависят. Цифры считает Go.
+const props = defineProps<{metrics: Metrics | null}>()
+
+const feesHelp = computed(() => {
+  const p = props.metrics
+  const base = 'Все комиссии брокера за период, возвраты с плюсом'
+  return p ? `${base}. За сделки: ${signedRub(p.tradeFees)} ₽, без бумаги (обслуживание и прочее): ${signedRub(p.accountFees)} ₽` : base
+})
+const taxesHelp = computed(() => {
+  const p = props.metrics
+  const base = 'Все налоги за период, возвраты и коррекции с плюсом'
+  return p ? `${base}. С выплат (дивиденды, купоны): ${signedRub(p.incomeTaxes)} ₽, НДФЛ и прочие: ${signedRub(p.otherTaxes)} ₽` : base
+})
+// Просадка и Калмар — по росту портфеля (TWR) с первого дня периода, до налогов.
+const drawdownHelp = computed(() => {
+  const base = 'Самое сильное падение портфеля: от лучшего момента до худшего дня после него. Считается до налогов.'
+  const p = props.metrics
+  if (!p) return base
+  if (!p.drawdownPeak) return `${base} Падений не было.`
+  const back = p.drawdownRecovered
+    ? `Вернулся к тому уровню ${day(p.drawdownRecovered)}.`
+    : 'До того уровня портфель ещё не вернулся.'
+  return `${base} Худший день ${day(p.drawdownTrough)}: портфель был на ${rub(p.drawdown.replace('-', ''))} % ниже, чем в лучший момент ${day(p.drawdownPeak)}. ${back}`
+})
+const calmarHelp = computed(() => {
+  const base =
+    'Годовая доходность, делённая на максимальную просадку: сколько доходности приходится на каждый процент пережитого падения. ' +
+    'Больше 1: хорошо; меньше 0,5: падения были тяжёлыми для такой доходности. Считается за периоды от года, до налогов.'
+  const p = props.metrics
+  return p?.calmar ? `${base} ${signedPercent(p.calmarAnnual, ' %')} в год / ${rub(p.drawdown.replace('-', ''))} % просадки.` : base
+})
 const emit = defineEmits<{close: []}>()
 
 const closeButton = ref<HTMLButtonElement | null>(null)
@@ -33,9 +63,31 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
     </div>
 
     <div class="metric">
-      <span class="label">MWR, годовых <HelpMark text="Доходность на ваши реальные деньги с учётом сроков пополнений и выводов, в пересчёте на год" /></span>
-      <span class="number" :class="tone(performance?.mwr)">{{ signedPercent(performance?.mwr) }}</span>
+      <span class="label">MWR, годовых <HelpMark text="Доходность на ваши реальные деньги с учётом сроков пополнений и выводов, в пересчёте на год. До налогов, как индекс MCFTR: удержанный налог считается выводом денег" /></span>
+      <span class="number" :class="tone(metrics?.mwr)">{{ signedPercent(metrics?.mwr) }}</span>
       <span class="note muted">на ваши деньги</span>
+    </div>
+
+    <div class="metric">
+      <span class="label">Комиссии <HelpMark :text="feesHelp" /></span>
+      <span class="number">{{ metrics ? `${signedRub(metrics.fees)} ₽` : '—' }}</span>
+    </div>
+
+    <div class="metric">
+      <span class="label">Налоги <HelpMark :text="taxesHelp" /></span>
+      <span class="number">{{ metrics ? `${signedRub(metrics.taxes)} ₽` : '—' }}</span>
+    </div>
+
+    <div class="metric">
+      <span class="label">Макс. просадка <HelpMark :text="drawdownHelp" /></span>
+      <span class="number" :class="tone(metrics?.drawdown)">{{ signedPercent(metrics?.drawdown) }}</span>
+      <span v-if="metrics?.drawdownTrough" class="note muted">{{ day(metrics.drawdownTrough) }}</span>
+      <span v-else-if="metrics" class="note muted">Падений не было</span>
+    </div>
+
+    <div class="metric">
+      <span class="label">Коэффициент Калмара <HelpMark :text="calmarHelp" /></span>
+      <span class="number">{{ metrics?.calmar ? rub(metrics.calmar) : '—' }}</span>
     </div>
   </aside>
 </template>

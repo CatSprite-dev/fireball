@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import {ref, watch} from 'vue'
+import {ref, watch, type Ref} from 'vue'
 import {PortfolioService} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
-import type {Charts, Overview, Performance} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
+import type {Comparison, Metrics, Overview, ValueChart} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
 import SummaryCards from './SummaryCards.vue'
 import PerformanceCards from './PerformanceCards.vue'
 import PortfolioCharts from './PortfolioCharts.vue'
@@ -15,72 +15,63 @@ const props = defineProps<{accountIDs: string[] | null; period: string}>()
 const emit = defineEmits<{asOf: [day: string]}>()
 
 // Индекс для сравнения: выбирается в панели справа, живёт здесь — вместе с остальным состоянием обзора.
+// От него зависит только сравнение (Comparison); стоимость и «Другие показатели» — нет.
 const index = ref('MCFTR')
-
-const performance = ref<Performance | null>(null)
-const performanceError = ref('')
-const more = ref(false)
 
 const overview = ref<Overview | null>(null)
 const overviewError = ref('')
 
+const value = ref<ValueChart | null>(null)
+const valueError = ref('')
+
+const metrics = ref<Metrics | null>(null)
+const more = ref(false)
+
+const comparison = ref<Comparison | null>(null)
+const comparisonError = ref('')
+
 // Режим графика: от него зависит, что показывает панель справа.
 const mode = ref<ChartMode>('shadowTrades')
-const charts = ref<Charts | null>(null)
-const chartsError = ref('')
 
-// Ответы могут прийти не по порядку, если выбор меняют быстро: показываем только последний запрос.
-// dataVersion в источниках — запросы повторяются, когда Go собрал новый снимок данных; 0 — снимка ещё нет.
-let request = 0
-let chartsRequest = 0
-
-// Пока Go обновляет данные, окно показывает старые цифры: сброс в «Загружаю…» — только при смене счетов или периода.
+// Пока Go обновляет данные, окно показывает старые цифры: сброс в «Загружаю…» — только при смене счетов,
+// периода или индекса.
 function changedChoice(now: unknown[], old: unknown[] | undefined): boolean {
   return !old || now.some((v, i) => v !== old[i])
 }
-let overviewRequest = 0
 
-watch([() => props.accountIDs, () => props.period, dataVersion], async ([ids, p], old) => {
-  if (ids === null || dataVersion.value === 0) return
-  const current = ++overviewRequest
-  if (changedChoice([ids, p], old)) overview.value = null
-  overviewError.value = ''
-  try {
-    const result = await PortfolioService.Overview(ids, p)
-    if (current === overviewRequest) {
-      overview.value = result
-      emit('asOf', result.asOf)
+// Один запрос окна: показывает только последний ответ (ответы могут прийти не по порядку,
+// если выбор меняют быстро); dataVersion в источниках — запрос повторяется, когда Go собрал новый снимок.
+function request<T>(
+  sources: () => unknown[],
+  load: (choice: unknown[]) => Promise<T>,
+  result: Ref<T | null>,
+  error: Ref<string> | null,
+  done?: (r: T) => void,
+) {
+  let current = 0
+  watch([sources, dataVersion], async ([choice], old) => {
+    const ids = choice[0]
+    if (ids === null || dataVersion.value === 0) return
+    const n = ++current
+    if (changedChoice(choice, old?.[0])) result.value = null
+    if (error) error.value = ''
+    try {
+      const r = await load(choice)
+      if (n !== current) return
+      result.value = r
+      done?.(r)
+    } catch (e) {
+      if (n === current && error) error.value = errorText(e)
     }
-  } catch (e) {
-    if (current === overviewRequest) overviewError.value = errorText(e)
-  }
-}, {immediate: true})
+  }, {immediate: true})
+}
 
-watch([() => props.accountIDs, () => props.period, index, dataVersion], async ([ids, p, i], old) => {
-  if (ids === null || dataVersion.value === 0) return
-  const current = ++chartsRequest
-  if (changedChoice([ids, p, i], old)) charts.value = null
-  chartsError.value = ''
-  try {
-    const result = await PortfolioService.Charts(ids, p, i)
-    if (current === chartsRequest) charts.value = result
-  } catch (e) {
-    if (current === chartsRequest) chartsError.value = errorText(e)
-  }
-}, {immediate: true})
-
-watch([() => props.accountIDs, () => props.period, index, dataVersion], async ([ids, p, i], old) => {
-  if (ids === null || dataVersion.value === 0) return
-  const current = ++request
-  if (changedChoice([ids, p, i], old)) performance.value = null
-  performanceError.value = ''
-  try {
-    const result = await PortfolioService.Performance(ids, p, i)
-    if (current === request) performance.value = result
-  } catch (e) {
-    if (current === request) performanceError.value = errorText(e)
-  }
-}, {immediate: true})
+request(() => [props.accountIDs, props.period], ([ids, p]) => PortfolioService.Overview(ids as string[], p as string), overview, overviewError,
+  r => emit('asOf', r.asOf))
+request(() => [props.accountIDs, props.period], ([ids, p]) => PortfolioService.Value(ids as string[], p as string), value, valueError)
+request(() => [props.accountIDs, props.period], ([ids, p]) => PortfolioService.Metrics(ids as string[], p as string), metrics, null)
+request(() => [props.accountIDs, props.period, index.value], ([ids, p, i]) => PortfolioService.Comparison(ids as string[], p as string, i as string),
+  comparison, comparisonError)
 </script>
 
 <template>
@@ -88,21 +79,29 @@ watch([() => props.accountIDs, () => props.period, index, dataVersion], async ([
     <SummaryCards :overview="overview" :error="overviewError" :period="period" />
 
     <section class="chart-block" aria-label="График">
-      <PortfolioCharts v-model:mode="mode" :charts="charts" :error="chartsError" :index="index" :performance="performance" />
+      <PortfolioCharts
+        v-model:mode="mode"
+        :value="value"
+        :valueError="valueError"
+        :comparison="comparison"
+        :comparisonError="comparisonError"
+        :index="index"
+      />
       <PerformanceCards
         :mode="mode"
-        :charts="charts"
+        :value="value"
+        :valueError="valueError"
+        :comparison="comparison"
+        :comparisonError="comparisonError"
         :overview="overview"
         v-model:index="index"
-        :performance="performance"
-        :error="performanceError"
         @more="more = true"
       />
     </section>
 
     <PositionsTable :accountIDs="accountIDs" :period="period" />
 
-    <MoreMetrics v-if="more" :performance="performance" @close="more = false" />
+    <MoreMetrics v-if="more" :metrics="metrics" @close="more = false" />
   </div>
 </template>
 

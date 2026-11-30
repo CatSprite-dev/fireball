@@ -23,10 +23,11 @@ export function Accounts(): $CancellablePromise<$models.Account[] | null> {
 }
 
 /**
- * Charts — графики по счетам accountIDs за период period (как в Performance) против индекса index.
+ * Comparison — сравнение счетов accountIDs за период period с индексом index.
+ * Индекса нет у брокера — ошибка; стоимость (Value) и показатели (Metrics) от этого не зависят.
  */
-export function Charts(accountIDs: string[] | null, period: string, index: string): $CancellablePromise<$models.Charts> {
-    return $Call.ByID(1792040567, accountIDs, period, index);
+export function Comparison(accountIDs: string[] | null, period: string, index: string): $CancellablePromise<$models.Comparison> {
+    return $Call.ByID(1655749835, accountIDs, period, index);
 }
 
 /**
@@ -37,19 +38,19 @@ export function Connected(): $CancellablePromise<boolean> {
 }
 
 /**
+ * Metrics — показатели счетов accountIDs за период period: "1m", "3m", "6m", "12m", "5y" или "all" —
+ * с первой операции выбранных счетов.
+ */
+export function Metrics(accountIDs: string[] | null, period: string): $CancellablePromise<$models.Metrics> {
+    return $Call.ByID(2228980823, accountIDs, period);
+}
+
+/**
  * Overview — стоимость выбранных счетов на сегодня и прибыль за период: period — как в Performance.
  * Пустой список счетов — нули.
  */
 export function Overview(accountIDs: string[] | null, period: string): $CancellablePromise<$models.Overview> {
     return $Call.ByID(2289550873, accountIDs, period);
-}
-
-/**
- * Performance — TWR, MWR и сравнение с индексом по счетам accountIDs.
- * period: "1m", "3m", "6m", "12m", "5y" или "all" — с первой операции выбранных счетов.
- */
-export function Performance(accountIDs: string[] | null, period: string, index: string): $CancellablePromise<$models.Performance> {
-    return $Call.ByID(2973029372, accountIDs, period, index);
 }
 
 /**
@@ -107,4 +108,11 @@ export function SetToken(token: string): $CancellablePromise<void> {
  */
 export function Targets(accountID: string): $CancellablePromise<$models.Target[] | null> {
     return $Call.ByID(3179771224, accountID);
+}
+
+/**
+ * Value — стоимость счетов accountIDs за период period (как в Overview).
+ */
+export function Value(accountIDs: string[] | null, period: string): $CancellablePromise<$models.ValueChart> {
+    return $Call.ByID(2898959299, accountIDs, period);
 }

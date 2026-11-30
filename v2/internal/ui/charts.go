@@ -28,40 +28,88 @@ type Shadow struct {
 	Diff   string  `json:"diff"` // реальная минус тень на последнюю дату, ₽
 }
 
-// Charts — ряды для графиков «Обзора» по дням.
-type Charts struct {
-	TWR            []Point `json:"twr"`            // рост портфеля, % с CompareFrom из Performance; разница последних точек с Index — карточка «Против индекса»
-	Index          []Point `json:"index"`          // рост индекса, % с CompareFrom; последняя точка — карточка «Индекс»
-	Value          []Point `json:"value"`          // стоимость с поправкой на необъяснённое расхождение; последняя точка — карточка «Стоимость»
-	ShadowTrades   Shadow  `json:"shadowTrades"`   // акции, облигации, фонды и их тень по сделкам, с CompareFrom
-	ShadowDeposits Shadow  `json:"shadowDeposits"` // стоимость (как Value) и тень по пополнениям, с CompareFrom
+// ValueChart — стоимость выбранных счетов за период: ряд для графика «Стоимость портфеля» и начало
+// для его панели. От индекса не зависит.
+type ValueChart struct {
+	Points []Point `json:"points"` // стоимость с поправкой на расхождение с первого дня периода; последняя точка — карточка «Стоимость»
+	// Start — стоимость накануне первого дня, как в карточке «Прибыль»: Start + «Вложено» + «Прибыль» = последняя точка.
+	Start     string `json:"start"`
+	StartDate string `json:"startDate"` // день накануне первого дня периода
 }
 
-// Charts — графики по счетам accountIDs за период period (как в Performance) против индекса index.
-func (s *PortfolioService) Charts(ctx context.Context, accountIDs []string, period, index string) (Charts, error) {
+// Value — стоимость счетов accountIDs за период period (как в Overview).
+func (s *PortfolioService) Value(ctx context.Context, accountIDs []string, period string) (ValueChart, error) {
 	d, err := s.current()
 	if err != nil {
-		return Charts{}, err
+		return ValueChart{}, err
+	}
+	from, err := periodStart(period, d.Today, ledger.Filter(d.Portfolio.Events, accountIDs))
+	if err != nil {
+		return ValueChart{}, err
+	}
+	return valueChart(d, s.base, from, accountIDs, period == "all")
+}
+
+// valueChart — ряд стоимости (pnl.Values) и стоимость накануне периода (pnl.For). Накануне — как в overview:
+// за всё время без поправки на расхождение (оно входит в прибыль), в другом периоде — с поправкой.
+func valueChart(d *load.Data, base string, from time.Time, accountIDs []string, allTime bool) (ValueChart, error) {
+	_, values, err := pnl.Values(input(d, base), accountIDs, from, d.Today)
+	if err != nil {
+		return ValueChart{}, err
+	}
+	p, err := pnl.For(input(d, base), accountIDs, from, d.Today)
+	if err != nil {
+		return ValueChart{}, err
+	}
+	start := p.Start
+	if !allTime {
+		start = start.Add(p.Unexplained)
+	}
+	return ValueChart{
+		Points:    moneyPoints(values, from),
+		Start:     start.StringFixed(2),
+		StartDate: from.AddDate(0, 0, -1).Format(time.DateOnly),
+	}, nil
+}
+
+// Comparison — сравнение с индексом по дням и итоги для панели. Всё — с CompareFrom, если индекс
+// начинается позже начала периода, иначе с From.
+type Comparison struct {
+	From           string  `json:"from"`           // начало периода, "2006-01-02"
+	CompareFrom    string  `json:"compareFrom"`    // день, с которого идёт сравнение, если индекс начинается позже From; иначе пусто
+	TWR            []Point `json:"twr"`            // рост портфеля, %; разница последних точек с Index — VsIndex
+	Index          []Point `json:"index"`          // рост индекса, %
+	VsIndex        string  `json:"vsIndex"`        // рост портфеля минус рост индекса, п.п.
+	ShadowTrades   Shadow  `json:"shadowTrades"`   // акции, облигации, фонды и их тень по сделкам
+	ShadowDeposits Shadow  `json:"shadowDeposits"` // стоимость и тень по пополнениям
+}
+
+// Comparison — сравнение счетов accountIDs за период period с индексом index.
+// Индекса нет у брокера — ошибка; стоимость (Value) и показатели (Metrics) от этого не зависят.
+func (s *PortfolioService) Comparison(ctx context.Context, accountIDs []string, period, index string) (Comparison, error) {
+	d, err := s.current()
+	if err != nil {
+		return Comparison{}, err
 	}
 	values, ok := d.Indexes[index]
 	if !ok {
-		return Charts{}, fmt.Errorf("index %s is not available from the broker", index)
+		return Comparison{}, fmt.Errorf("index %s is not available from the broker", index)
 	}
-	return charts(d, values, s.base, accountIDs, period)
+	return comparison(d, values, s.base, accountIDs, period)
 }
 
-// charts — ряды графиков. Всё, что про стоимость портфеля, считается от ряда с поправкой
+// comparison — ряды и итоги сравнения. Всё, что про стоимость портфеля, считается от ряда с поправкой
 // на необъяснённое расхождение (pnl.Values); после расчёта ничего не прибавляется.
-func charts(d *load.Data, index series.Series, base string, accountIDs []string, period string) (Charts, error) {
+func comparison(d *load.Data, index series.Series, base string, accountIDs []string, period string) (Comparison, error) {
 	today := d.Today
 	events := ledger.Filter(d.Portfolio.Events, accountIDs)
 	from, err := periodStart(period, today, events)
 	if err != nil {
-		return Charts{}, err
+		return Comparison{}, err
 	}
 	rows, values, err := pnl.Values(input(d, base), accountIDs, from, today)
 	if err != nil {
-		return Charts{}, err
+		return Comparison{}, err
 	}
 	cmpFrom := metrics.CompareStart(index, from)
 
@@ -75,21 +123,28 @@ func charts(d *load.Data, index series.Series, base string, accountIDs []string,
 	trades, income := ledger.SecurityFlows(events)
 	securities, shadowTrades, err := metrics.ShadowTrades(snapshot.Total(securityRows, from, today), index, trades, income, cmpFrom, today)
 	if err != nil {
-		return Charts{}, err
+		return Comparison{}, err
 	}
 	shadowDeposits, err := metrics.ShadowDeposits(values, index, ledger.NetDeposits(events), cmpFrom, today)
 	if err != nil {
-		return Charts{}, err
+		return Comparison{}, err
 	}
 
 	in, out := ledger.DepositsAndWithdrawals(events)
-	return Charts{
-		TWR:            percentPoints(metrics.TWR(values, in, out, cmpFrom, today)),
-		Index:          percentPoints(metrics.TWR(index, nil, nil, cmpFrom, today)),
-		Value:          moneyPoints(values, from),
+	growth := metrics.TWR(values, in, out, cmpFrom, today)
+	indexGrowth := metrics.TWR(index, nil, nil, cmpFrom, today)
+	result := Comparison{
+		From:           from.Format(time.DateOnly),
+		TWR:            percentPoints(growth),
+		Index:          percentPoints(indexGrowth),
+		VsIndex:        growthPercent(growth).Sub(growthPercent(indexGrowth)).StringFixed(2),
 		ShadowTrades:   toShadow(securities, shadowTrades, cmpFrom),
 		ShadowDeposits: toShadow(values, shadowDeposits, cmpFrom),
-	}, nil
+	}
+	if cmpFrom.After(from) {
+		result.CompareFrom = cmpFrom.Format(time.DateOnly)
+	}
+	return result, nil
 }
 
 // toShadow — линия и тень с дня from и разница между ними на последнюю дату.

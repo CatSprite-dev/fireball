@@ -6,7 +6,7 @@ import {CanvasRenderer} from 'echarts/renderers'
 import {LineChart} from 'echarts/charts'
 import {GraphicComponent, GridComponent, MarkLineComponent, TooltipComponent} from 'echarts/components'
 import VChart from 'vue-echarts'
-import type {Charts, Performance, Point} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
+import type {Comparison, Point, ValueChart} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
 import {day} from '../../format'
 import type {ChartMode} from './chartMode'
 import {indexInfo} from '../../indexes'
@@ -16,7 +16,14 @@ use([CanvasRenderer, LineChart, GraphicComponent, GridComponent, MarkLineCompone
 registerLocale('RU', langRU)
 
 // Ряды загружает страница: по ним же панель справа показывает итоги выбранного графика.
-const props = defineProps<{charts: Charts | null; error: string; index: string; performance: Performance | null}>()
+// «Стоимость портфеля» — из value, от индекса не зависит; остальные графики — сравнение с индексом.
+const props = defineProps<{
+  value: ValueChart | null
+  valueError: string
+  comparison: Comparison | null
+  comparisonError: string
+  index: string
+}>()
 const selected = defineModel<ChartMode>('mode', {required: true})
 
 const tabs: {key: ChartMode; title: string}[] = [
@@ -35,7 +42,8 @@ const font = 'IBM Plex Sans Condensed'
 // Линии выбранного графика: портфель — сплошная оранжевая, индекс и призрак — голубой пунктир.
 // ghost — линия призрака: она полупрозрачная, чтобы не спорить с настоящим портфелем.
 const lines = computed(() => {
-  const c = props.charts
+  if (selected.value === 'value') return props.value ? [{name: 'Стоимость', points: props.value.points, shadow: false, ghost: false}] : []
+  const c = props.comparison
   if (!c) return []
   const i = indexInfo(props.index)
   switch (selected.value) {
@@ -45,14 +53,17 @@ const lines = computed(() => {
       return [{name: 'Портфель', points: c.shadowDeposits.actual, shadow: false, ghost: false}, {name: `Призрак пополнений ${i.in}`, points: c.shadowDeposits.shadow, shadow: true, ghost: true}]
     case 'vsIndex':
       return [{name: 'Портфель, TWR', points: c.twr, shadow: false, ghost: false}, {name: i.button, points: c.index, shadow: true, ghost: false}]
-    case 'value':
-      return [{name: 'Стоимость', points: c.value, shadow: false, ghost: false}]
   }
+  return []
 })
+
+// Данные и ошибка выбранного графика: без индекса у брокера ломается только сравнение.
+const ready = computed(() => (selected.value === 'value' ? props.value : props.comparison) !== null)
+const error = computed(() => (selected.value === 'value' ? props.valueError : props.comparisonError))
 
 // Пояснение под графиком. Призраки, как и TWR, начинаются с первого дня индекса, если он короче периода.
 const indexFrom = computed(() =>
-  props.performance?.compareFrom ? ` Индекс есть с ${day(props.performance.compareFrom)}, сравнение с этой даты.` : '',
+  props.comparison?.compareFrom ? ` Индекс есть с ${day(props.comparison.compareFrom)}, сравнение с этой даты.` : '',
 )
 const note = computed(() => {
   const i = indexInfo(props.index)
@@ -62,8 +73,8 @@ const note = computed(() => {
     case 'shadowDeposits':
       return `Призрак: те же пополнения и выводы, вложенные ${i.in}.${indexFrom.value}`
     case 'vsIndex':
-      return props.performance?.compareFrom
-        ? `Рост портфеля и индекса с ${day(props.performance.compareFrom)}: раньше индекса нет.`
+      return props.comparison?.compareFrom
+        ? `Рост портфеля и индекса с ${day(props.comparison.compareFrom)}: раньше индекса нет.`
         : 'Рост портфеля и индекса с начала периода.'
     case 'value':
       return 'Стоимость выбранных счетов на конец каждого дня.'
@@ -194,7 +205,7 @@ const option = computed(() => ({
     </div>
 
     <p v-if="error" class="error">{{ error }}</p>
-    <p v-else-if="!charts" class="loading muted">Загружаю…</p>
+    <p v-else-if="!ready" class="loading muted">Загружаю…</p>
     <VChart
       v-else
       ref="chart"

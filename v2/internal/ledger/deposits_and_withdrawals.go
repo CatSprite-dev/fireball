@@ -6,6 +6,7 @@ import (
 
 // DepositsAndWithdrawals — приходы и уходы денег по московским дням в базовой валюте, раздельно:
 // in — пополнения и входящие переводы (плюс), out — выводы и исходящие переводы (минус).
+// Любой налог — внешний поток, как в NetDeposits: удержание — в out, возврат — в in.
 // Перевод между своими счетами, если в events есть обе его стороны, — не приход и не уход:
 // деньги остались внутри выбранных счетов.
 func DepositsAndWithdrawals(events []Event) (in, out series.Series) {
@@ -13,7 +14,7 @@ func DepositsAndWithdrawals(events []Event) (in, out series.Series) {
 	internal := internalTransfers(sorted)
 	for i, e := range sorted {
 		switch e.OperationKind {
-		case KindDeposit, KindWithdrawal, KindTransferIn, KindTransferOut:
+		case KindDeposit, KindWithdrawal, KindTransferIn, KindTransferOut, KindTax:
 		default:
 			continue
 		}
