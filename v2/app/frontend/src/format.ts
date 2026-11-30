@@ -36,3 +36,14 @@ export function day(s: string | undefined): string {
   const [y, m, d] = s.split('-')
   return `${d}.${m}.${y}`
 }
+
+// Время RFC 3339 → «30.11.2026 09:15» по часам компьютера.
+const dateTimeFormat = new Intl.DateTimeFormat('ru-RU', {day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'})
+export function dateTime(s: string | undefined): string {
+  return s ? dateTimeFormat.format(new Date(s)).replace(',', '') : '—'
+}
+
+// Время RFC 3339 → «30.11.2026» по часам компьютера.
+export function dateOf(s: string | undefined): string {
+  return s ? dateTime(s).split(' ')[0] : '—'
+}

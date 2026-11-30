@@ -22,11 +22,15 @@ var ErrNotReady = errors.New("data not ready")
 // EventDataUpdated — событие для окна: собраны новые данные, их надо запросить заново.
 const EventDataUpdated = "data:updated"
 
-// Source — откуда сервис берёт данные: Sync обновляет базу у брокера, Read собирает данные из базы.
+// EventSyncStatus — событие для окна: состояние синхронизации изменилось, его надо запросить (SyncStatus).
+const EventSyncStatus = "sync:status"
+
+// Source — откуда сервис берёт данные: Sync обновляет базу у брокера (full — с полной перекачкой
+// операций), Read собирает данные из базы.
 // Connect проверяет токен и подключает брокера; Connected — подключён ли он.
 // SaveTargets заменяет цели Пропорций счёта; SyncTargets докачивает только то, чего им не хватает.
 type Source interface {
-	Sync(ctx context.Context) error
+	Sync(ctx context.Context, full bool) error
 	Read(ctx context.Context) (*load.Data, error)
 	Connect(ctx context.Context, token string) error
 	Connected() bool
@@ -43,12 +47,20 @@ type PortfolioService struct {
 	logger    *slog.Logger
 	data      atomic.Pointer[load.Data]
 	notify    func() // сообщает окну о новых данных; в ServiceStartup — событие Wails
+	// statusChanged сообщает окну, что состояние синхронизации изменилось; в ServiceStartup — событие Wails.
+	statusChanged func()
 
 	// lifetime — ctx из ServiceStartup: живёт, пока открыто приложение. На нём идёт фоновая
 	// загрузка после SetToken: ctx вызова из окна отменяется, как только метод вернул ответ.
-	lifetime   atomic.Pointer[context.Context]
-	refreshing sync.Mutex // одна синхронизация за раз
-	targeting  sync.Mutex // одна докачка для целей за раз; с refreshing не связана
+	lifetime  atomic.Pointer[context.Context]
+	targeting sync.Mutex // одна докачка для целей за раз; с обновлением не связана
+
+	// Обновление (Sync → Read) — одно за раз: syncing — идёт ли оно; новое, пока идёт, не запускается.
+	// again — после текущего обновления сразу запустить ещё одно (новый токен из SetToken).
+	syncing  atomic.Bool
+	again    atomic.Bool
+	statusMu sync.Mutex
+	status   syncResult // итог последней синхронизации в этом запуске
 
 	// Снимки собирают и refresh, и докачка для целей, одновременно. Read, начатый позже, видит в базе
 	// всё, что видел начатый раньше: поэтому снимок подменяется, только если его Read начат позже
@@ -61,7 +73,7 @@ type PortfolioService struct {
 // NewPortfolioService — сервис портфеля поверх источника данных source;
 // saveToken сохраняет токен, проверенный в SetToken.
 func NewPortfolioService(source Source, saveToken func(string) error, base string, logger *slog.Logger) *PortfolioService {
-	return &PortfolioService{source: source, saveToken: saveToken, base: base, logger: logger, notify: func() {}}
+	return &PortfolioService{source: source, saveToken: saveToken, base: base, logger: logger, notify: func() {}, statusChanged: func() {}}
 }
 
 // ServiceStartup вызывается Wails при запуске приложения. Окно не ждёт данных:
@@ -69,6 +81,7 @@ func NewPortfolioService(source Source, saveToken func(string) error, base strin
 func (s *PortfolioService) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
 	s.lifetime.Store(&ctx)
 	s.notify = func() { application.Get().Event.Emit(EventDataUpdated) }
+	s.statusChanged = func() { application.Get().Event.Emit(EventSyncStatus) }
 	go s.start(ctx)
 	return nil
 }
@@ -80,7 +93,7 @@ func (s *PortfolioService) start(ctx context.Context) {
 		s.logger.Warn("read before sync failed", "error", err)
 	}
 	if s.source.Connected() {
-		s.refresh(ctx)
+		s.refresh(ctx, false)
 	}
 }
 
@@ -98,7 +111,9 @@ func (s *PortfolioService) SetToken(ctx context.Context, token string) error {
 		s.logger.Warn("token not saved, it will be asked again on next start", "error", err)
 	}
 
-	go s.refresh(s.background())
+	// Если обновление уже идёт (со старым токеном), это не запустится, а после него — ещё одно, с новым.
+	s.again.Store(true)
+	go s.refresh(s.background(), false)
 	return nil
 }
 
@@ -110,29 +125,21 @@ func (s *PortfolioService) background() context.Context {
 	return context.Background()
 }
 
+// isUnauthorized — брокер не принял токен (HTTP 401 или 403).
+func isUnauthorized(err error) bool {
+	var apiErr *tinvest.APIError
+	return errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden)
+}
+
 // connectError — ошибка подключения текстом для окна.
 func connectError(err error) error {
-	var apiErr *tinvest.APIError
-	if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden) {
+	if isUnauthorized(err) {
 		return errors.New("Токен не подошёл")
 	}
 	if load.IsNetworkError(err) {
 		return errors.New("Нет связи с брокером, проверьте интернет")
 	}
 	return fmt.Errorf("Не удалось подключиться к брокеру: %w", err)
-}
-
-// refresh обновляет базу у брокера и собирает новые данные. Если синхронизация не удалась,
-// данные собираются из того, что есть в базе; если собрать не удалось — остаются старые.
-func (s *PortfolioService) refresh(ctx context.Context) {
-	s.refreshing.Lock()
-	defer s.refreshing.Unlock()
-	if err := s.source.Sync(ctx); err != nil {
-		s.logger.Warn("sync failed, using stored data", "error", err)
-	}
-	if err := s.publish(ctx); err != nil {
-		s.logger.Error("read failed, keeping previous data", "error", err)
-	}
 }
 
 // publish собирает данные из базы и показывает их окну, если за это время не показали снимок,

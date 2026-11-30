@@ -1,6 +1,7 @@
 import {ref} from 'vue'
 import {Events} from '@wailsio/runtime'
 import {PortfolioService} from '../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
+import type {SyncStatus} from '../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
 
 // Go собирает данные в фоне и после каждого нового набора шлёт событие data:updated
 // (ui.EventDataUpdated). dataVersion растёт на каждое событие: компоненты держат его
@@ -16,6 +17,22 @@ export const connected = ref<boolean | null>(null)
 Events.On('data:updated', () => {
   dataVersion.value++
 })
+
+// Состояние синхронизации с брокером: идёт ли обновление, итог последнего, время последнего удачного.
+// Go шлёт sync:status при каждой смене — окно запрашивает его заново. null — ещё не знаем.
+export const syncStatus = ref<SyncStatus | null>(null)
+let statusRequest = 0
+async function loadSyncStatus() {
+  const current = ++statusRequest
+  try {
+    const status = await PortfolioService.SyncStatus()
+    if (current === statusRequest) syncStatus.value = status
+  } catch {
+    // Не узнали — окно показывает данные как обычно.
+  }
+}
+Events.On('sync:status', loadSyncStatus)
+loadSyncStatus()
 PortfolioService.Connected()
   .then(c => {
     if (connected.value === null) connected.value = c

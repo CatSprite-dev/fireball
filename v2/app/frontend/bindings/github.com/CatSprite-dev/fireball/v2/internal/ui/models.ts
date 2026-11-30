@@ -489,6 +489,31 @@ export interface Shadow {
 }
 
 /**
+ * SyncStatus — состояние синхронизации для окна. Данные из базы показываются при любом итоге.
+ */
+export interface SyncStatus {
+    /**
+     * обновление идёт
+     */
+    "running": boolean;
+
+    /**
+     * итог последней синхронизации в этом запуске: ok, offline, unauthorized, error; пусто — ещё не было
+     */
+    "result": string;
+
+    /**
+     * для error — кратко, первая строка ошибки
+     */
+    "error": string;
+
+    /**
+     * начало последней удачной синхронизации, RFC 3339; пусто — её ещё не было
+     */
+    "syncedAt": string;
+}
+
+/**
  * Target — цель Пропорций для окна.
  */
 export interface Target {

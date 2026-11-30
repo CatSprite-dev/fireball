@@ -5,8 +5,10 @@ import ProportionsPage from './components/proportions/ProportionsPage.vue'
 import AccountsFilter from './components/overview/AccountsFilter.vue'
 import PeriodSwitch from './components/overview/PeriodSwitch.vue'
 import TokenScreen from './components/TokenScreen.vue'
-import {day} from './format'
-import {connected} from './data'
+import SettingsPanel from './components/SettingsPanel.vue'
+import {PortfolioService} from '../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
+import {dateOf, day} from './format'
+import {connected, syncStatus} from './data'
 
 const tabs = ['Обзор', 'Пропорции', 'Как считается'] as const
 const tab = ref<(typeof tabs)[number]>('Обзор')
@@ -17,12 +19,37 @@ const accountIDs = ref<string[] | null>(null)
 const period = ref('12m')
 // День, на который загружены данные: приходит с карточками «Обзора».
 const asOf = ref('')
+
+// Смена токена из настроек или полосы «токен не принят»: тот же экран ввода, с «Отменой».
+const changingToken = ref(false)
+const settings = ref(false)
+function changeToken() {
+  settings.value = false
+  changingToken.value = true
+}
+function tokenAccepted() {
+  connected.value = true
+  changingToken.value = false
+}
+
+// ⟳ — обновить данные в фоне. Если обновление уже идёт, Go новое не запускает.
+function refresh() {
+  PortfolioService.Refresh().catch(() => {})
+}
 </script>
 
 <template>
   <!-- Брокер не подключён — вместо окна ввод токена. -->
-  <TokenScreen v-if="connected === false" @connected="connected = true" />
+  <TokenScreen v-if="connected === false || changingToken" :cancelable="changingToken" @connected="tokenAccepted" @cancel="changingToken = false" />
   <template v-else>
+  <!-- Брокер не принял токен: данные из базы показываются как обычно, сверху — полоса. -->
+  <div v-if="syncStatus?.result === 'unauthorized'" class="banner" role="alert">
+    <span>
+      Токен больше не принимается брокером.
+      <template v-if="syncStatus.syncedAt">Показаны данные от {{ dateOf(syncStatus.syncedAt) }}.</template>
+    </span>
+    <button type="button" @click="changeToken">Ввести новый токен</button>
+  </div>
   <!-- Шапка — полоса под кнопками окна macOS: окно тянется за её фон, кнопки и списки таскать нельзя. -->
   <header class="header">
     <div class="cell brand">
@@ -52,11 +79,32 @@ const asOf = ref('')
       <span class="as-of">
         <span class="label">Данные на</span>
         <span class="date">{{ day(asOf) }}</span>
+        <span v-if="syncStatus?.result === 'offline'" class="offline muted" title="Брокер недоступен: показаны данные из базы">нет связи</span>
       </span>
-      <!-- Обновление данных появится вместе с базой. -->
-      <button type="button" class="icon" aria-label="Обновить данные" title="Обновить данные: пока не работает">
+      <button
+        type="button"
+        class="icon"
+        :class="{spin: syncStatus?.running}"
+        :aria-label="syncStatus?.running ? 'Данные обновляются' : 'Обновить данные'"
+        :title="syncStatus?.running ? 'Данные обновляются' : 'Обновить данные'"
+        :aria-busy="syncStatus?.running"
+        @click="refresh"
+      >
         <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
           <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3" fill="none" stroke="var(--fg)" stroke-width="1.6" stroke-linecap="square" />
+        </svg>
+      </button>
+      <button type="button" class="icon" aria-label="Настройки" title="Настройки" @click="settings = true">
+        <!-- Шестерёнка: обод с восемью зубцами и отверстие посередине. -->
+        <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+          <path
+            d="M13.03 6.03 L15.03 6.46 L15.03 9.54 L13.03 9.97 L12.95 10.16 L14.06 11.88 L11.88 14.06 L10.16 12.95 L9.97 13.03 L9.54 15.03 L6.46 15.03 L6.03 13.03 L5.84 12.95 L4.12 14.06 L1.94 11.88 L3.05 10.16 L2.97 9.97 L0.97 9.54 L0.97 6.46 L2.97 6.03 L3.05 5.84 L1.94 4.12 L4.12 1.94 L5.84 3.05 L6.03 2.97 L6.46 0.97 L9.54 0.97 L9.97 2.97 L10.16 3.05 L11.88 1.94 L14.06 4.12 L12.95 5.84 Z"
+            fill="none"
+            stroke="var(--fg)"
+            stroke-width="1.3"
+            stroke-linejoin="round"
+          />
+          <circle cx="8" cy="8" r="2.3" fill="none" stroke="var(--fg)" stroke-width="1.3" />
         </svg>
       </button>
     </div>
@@ -71,6 +119,7 @@ const asOf = ref('')
     </KeepAlive>
     <div v-if="tab === 'Как считается'" class="empty">Раздел «{{ tab }}» пока не готов.</div>
   </main>
+  <SettingsPanel v-if="settings" @close="settings = false" @change-token="changeToken" />
   </template>
 </template>
 
@@ -137,6 +186,39 @@ const asOf = ref('')
   font-family: var(--cond);
   font-size: 15px;
   font-weight: 600;
+}
+.offline {
+  font-size: 12px;
+}
+.icon.spin svg {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 18px 10px 84px;
+  border-bottom: 1px solid var(--neg);
+  background: var(--panel);
+  color: var(--fg);
+  --wails-draggable: drag;
+}
+.banner button {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--fg);
+  background: var(--fg);
+  color: var(--inv);
+  font-weight: 600;
+  cursor: pointer;
+  --wails-draggable: no-drag;
 }
 .icon {
   width: 36px;

@@ -19,6 +19,7 @@ export type {
     ProportionRow,
     Proportions,
     Shadow,
+    SyncStatus,
     Target,
     TargetInput,
     ValueChart

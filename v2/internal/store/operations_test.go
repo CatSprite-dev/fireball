@@ -74,3 +74,57 @@ func checkOperations(t *testing.T, s *Store, accountID string, want []Operation)
 		}
 	}
 }
+
+func TestReplaceOperations(t *testing.T) {
+	ctx := context.Background()
+	s := openTest(t)
+	day := func(d int) time.Time { return time.Date(2026, time.March, d, 12, 0, 0, 0, time.UTC) }
+	ids := func(account string) string {
+		t.Helper()
+		ops, err := s.Operations(ctx, account)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []byte
+		for _, op := range ops {
+			out = append(out, op.ID...)
+			out = append(out, '=')
+			out = append(out, op.Raw...)
+			out = append(out, ' ')
+		}
+		return string(out)
+	}
+
+	if err := s.SaveOperations(ctx, []Operation{
+		{AccountID: "acc", ID: "a", Date: day(1), Raw: []byte(`1`)},
+		{AccountID: "acc", ID: "b", Date: day(2), Raw: []byte(`1`)},
+		{AccountID: "other", ID: "x", Date: day(1), Raw: []byte(`1`)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// у брокера «b» больше нет, «a» изменилась, появилась «c»: счёт заменяется целиком, другой — не тронут.
+	if err := s.ReplaceOperations(ctx, "acc", []Operation{
+		{AccountID: "acc", ID: "a", Date: day(1), Raw: []byte(`2`)},
+		{AccountID: "acc", ID: "c", Date: day(3), Raw: []byte(`2`)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := ids("acc"); got != "a=2 c=2 " {
+		t.Errorf("acc: %q", got)
+	}
+	if got := ids("other"); got != "x=1 " {
+		t.Errorf("other: %q", got)
+	}
+
+	// ошибка посередине (чужая операция в списке) — прежние операции счёта на месте.
+	err := s.ReplaceOperations(ctx, "acc", []Operation{
+		{AccountID: "acc", ID: "d", Date: day(4), Raw: []byte(`3`)},
+		{AccountID: "other", ID: "y", Date: day(4), Raw: []byte(`3`)},
+	})
+	if err == nil {
+		t.Fatal("чужая операция: want error")
+	}
+	if got := ids("acc"); got != "a=2 c=2 " {
+		t.Errorf("после ошибки: %q", got)
+	}
+}

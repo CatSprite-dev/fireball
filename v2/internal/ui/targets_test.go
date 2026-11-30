@@ -24,7 +24,7 @@ type slowSource struct {
 	synced   []string
 }
 
-func (f *slowSource) Sync(context.Context) error { <-f.syncGate; return nil }
+func (f *slowSource) Sync(context.Context, bool) error { <-f.syncGate; return nil }
 
 func (f *slowSource) Read(context.Context) (*load.Data, error) {
 	f.mu.Lock()
@@ -82,7 +82,7 @@ func TestSetTargetsDoesNotWaitRefresh(t *testing.T) {
 
 	// большой refresh повис в Sync; цели сохраняются и показываются, не дожидаясь его.
 	refreshed := make(chan struct{})
-	go func() { s.refresh(ctx); close(refreshed) }()
+	go func() { s.refresh(ctx, false); close(refreshed) }()
 	if err := s.SetTargets(ctx, "acc", []TargetInput{{Key: "sber", UID: "sber-uid", Weight: "60"}}); err != nil {
 		t.Fatal(err)
 	}

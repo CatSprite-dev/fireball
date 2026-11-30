@@ -17,7 +17,9 @@ const operationsOverlap = 30 * 24 * time.Hour
 
 // syncOperations докачивает операции каждого счёта: с последней сохранённой минус operationsOverlap,
 // а если операций ещё нет — с открытия счёта. Операции без ID не сохраняются.
-func (l *Loader) syncOperations(ctx context.Context) error {
+// full — скачать все операции с открытия счёта и заменить ими операции счёта в базе целиком,
+// только после успешной загрузки счёта: обрыв на счёте оставляет его прежние операции.
+func (l *Loader) syncOperations(ctx context.Context, full bool) error {
 	accounts, err := l.readAccounts(ctx)
 	if err != nil {
 		return err
@@ -29,7 +31,7 @@ func (l *Loader) syncOperations(ctx context.Context) error {
 		from := acc.OpenedDate
 		if last, ok, err := l.st.LastOperationDate(ctx, acc.ID); err != nil {
 			return err
-		} else if ok {
+		} else if ok && !full {
 			from = last.Add(-operationsOverlap)
 		}
 
@@ -50,12 +52,18 @@ func (l *Loader) syncOperations(ctx context.Context) error {
 			}
 			rows = append(rows, store.Operation{AccountID: acc.ID, ID: op.ID, Date: op.Date, Raw: raw})
 		}
-		if err := l.st.SaveOperations(ctx, rows); err != nil {
+		save := l.st.SaveOperations
+		if full {
+			save = func(ctx context.Context, ops []store.Operation) error {
+				return l.st.ReplaceOperations(ctx, acc.ID, ops)
+			}
+		}
+		if err := save(ctx, rows); err != nil {
 			return fmt.Errorf("save operations %s: %w", acc.ID, err)
 		}
 		saved += len(rows)
 	}
-	l.logger.Info("operations synced", "saved", saved, "skipped_without_id", skipped, "failed_accounts", len(errs))
+	l.logger.Info("operations synced", "full", full, "saved", saved, "skipped_without_id", skipped, "failed_accounts", len(errs))
 	return errors.Join(errs...)
 }
 

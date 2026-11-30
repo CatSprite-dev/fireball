@@ -4,7 +4,9 @@ import {PortfolioService} from '../../bindings/github.com/CatSprite-dev/fireball
 import {errorText} from '../data'
 
 // Ввод токена брокера. Токен уходит в Go и обратно в окно не возвращается.
-const emit = defineEmits<{connected: []}>()
+// cancelable — смена токена из настроек или полосы «токен не принят»: «Отмена» возвращает назад.
+defineProps<{cancelable?: boolean}>()
+const emit = defineEmits<{connected: []; cancel: []}>()
 
 const token = ref('')
 const busy = ref(false)
@@ -74,6 +76,7 @@ async function connect() {
       <button type="submit" class="connect" :disabled="busy || !token.trim()">
         {{ busy ? 'Проверяю…' : 'Подключить' }}
       </button>
+      <button v-if="cancelable" type="button" class="cancel" :disabled="busy" @click="emit('cancel')">Отмена</button>
 
       <p class="note muted">
         С токеном «Только просмотр» нельзя покупать, продавать и выводить деньги.
@@ -178,5 +181,12 @@ input:focus {
 .connect:disabled {
   opacity: .5;
   cursor: default;
+}
+.cancel {
+  height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  cursor: pointer;
 }
 </style>

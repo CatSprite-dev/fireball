@@ -78,6 +78,22 @@ export function Ready(): $CancellablePromise<boolean> {
 }
 
 /**
+ * Refresh запускает обновление в фоне: Sync → Read → data:updated. Если обновление уже идёт или брокер
+ * не подключён — ничего не делает и возвращает false.
+ */
+export function Refresh(): $CancellablePromise<boolean> {
+    return $Call.ByID(1175637649);
+}
+
+/**
+ * ResyncAll — то же с полной перекачкой операций всех счетов (load.Sync с full): удалённые брокером
+ * операции исчезают. Свечи, НКД, справочники, логотипы и цели не перекачиваются.
+ */
+export function ResyncAll(): $CancellablePromise<boolean> {
+    return $Call.ByID(4202321331);
+}
+
+/**
  * Search ищет бумаги биржи по тикеру и имени; бумаги счёта accountID — выше при равном совпадении.
  */
 export function Search(accountID: string, query: string): $CancellablePromise<$models.Found[] | null> {
@@ -100,6 +116,13 @@ export function SetTargets(accountID: string, targets: $models.TargetInput[] | n
  */
 export function SetToken(token: string): $CancellablePromise<void> {
     return $Call.ByID(2815472559, token);
+}
+
+/**
+ * SyncStatus — состояние синхронизации. При каждой смене окно получает EventSyncStatus.
+ */
+export function SyncStatus(): $CancellablePromise<$models.SyncStatus> {
+    return $Call.ByID(1725993619);
 }
 
 /**

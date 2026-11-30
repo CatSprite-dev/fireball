@@ -51,6 +51,9 @@ func (l *Loader) Read(ctx context.Context) (*Data, error) {
 	if d.Exchange, err = l.readExchange(ctx, b.logos); err != nil {
 		return nil, err
 	}
+	if d.SyncedAt, err = l.readSyncedAt(ctx); err != nil {
+		return nil, err
+	}
 	l.logger.Info("data read", "accounts", len(d.Portfolio.Accounts), "events", len(d.Portfolio.Events),
 		"instruments", len(candles), "bonds", len(accrued), "exchange", len(d.Exchange), "duration", time.Since(start))
 	return d, nil
