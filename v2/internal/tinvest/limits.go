@@ -27,6 +27,7 @@ var methodGroup = map[string]group{
 	"InstrumentsService/GetAccruedInterests":  groupInstruments,
 	"InstrumentsService/Shares":               groupInstruments,
 	"InstrumentsService/Bonds":                groupInstruments,
+	"InstrumentsService/BondBy":               groupInstruments,
 	"InstrumentsService/Etfs":                 groupInstruments,
 }
 

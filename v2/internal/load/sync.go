@@ -29,6 +29,7 @@ func (l *Loader) Sync(ctx context.Context) error {
 		{"portfolios", l.syncPortfolios},
 		{"instruments", l.syncInstruments},
 		{"exchange", l.syncExchange},
+		{"bonds", l.syncBonds},
 		{"logos", l.syncLogos},
 		{"candles", l.syncCandles},
 		{"accrued", l.syncAccrued},

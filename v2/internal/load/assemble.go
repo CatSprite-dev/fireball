@@ -22,7 +22,7 @@ import (
 // Без базы и сети; книгу не меняет.
 func assemble(b *book, candles map[string][]tinvest.Candle, accrued map[string][]tinvest.AccruedInterest, base string, today time.Time) (*Data, error) {
 	events := slices.Clone(b.events)
-	rates, err := assembleRates(neededCurrencies(events, b.cur, base), b.targetCurrencies(base), b.cur, candles, base)
+	rates, err := assembleRates(b.rateCurrencies(base), b.targetCurrencies(base), b.cur, candles, base)
 	if err != nil {
 		return nil, fmt.Errorf("rates: %w", err)
 	}
@@ -37,7 +37,7 @@ func assemble(b *book, candles map[string][]tinvest.Candle, accrued map[string][
 	if err != nil {
 		return nil, err
 	}
-	bonds, err := assembleBonds(positions, byKey, accrued)
+	bonds, err := assembleBonds(positions, byKey, accrued, b.bondCurrencies, rates, base)
 	if err != nil {
 		return nil, err
 	}
@@ -182,12 +182,22 @@ func assemblePrices(positions map[string]*ledger.Flows, uidsByKey map[string][]s
 	return prices, nil
 }
 
-// assembleBonds — номинал и НКД каждой облигации по дням, склеенные по всем её инструментам.
-func assembleBonds(positions map[string]*ledger.Flows, uidsByKey map[string][]string, accrued map[string][]tinvest.AccruedInterest) (map[string]snapshot.Bond, error) {
+// assembleBonds — номинал и НКД каждой облигации по дням, склеенные по всем её инструментам, в base.
+// Брокер отдаёт их в валюте номинала без её названия: валюта — из currencies (ключ → код), перевод
+// по курсу каждого дня. Рублёвые не меняются. Валюта неизвестна или курса нет — ошибка с uid бумаги.
+func assembleBonds(positions map[string]*ledger.Flows, uidsByKey map[string][]string, accrued map[string][]tinvest.AccruedInterest, currencies map[string]string, rates *fx.Rates, base string) (map[string]snapshot.Bond, error) {
 	bonds := make(map[string]snapshot.Bond)
 	for key, f := range positions {
 		if f.Kind != ledger.InstrumentBond {
 			continue
+		}
+		uid := key
+		if uids := uidsByKey[key]; len(uids) > 0 {
+			uid = uids[0]
+		}
+		currency, ok := currencies[key]
+		if !ok {
+			return nil, fmt.Errorf("bond %s: nominal currency unknown", uid)
 		}
 		var nominals, nkds []series.Series
 		for _, uid := range uidsByKey[key] {
@@ -200,7 +210,17 @@ func assembleBonds(positions map[string]*ledger.Flows, uidsByKey map[string][]st
 			}
 			nominals, nkds = append(nominals, nominal), append(nkds, nkd)
 		}
-		bonds[key] = snapshot.Bond{Nominal: series.Merge(nominals...), NKD: series.Merge(nkds...)}
+		bond := snapshot.Bond{Nominal: series.Merge(nominals...), NKD: series.Merge(nkds...)}
+		if currency != base {
+			var err error
+			if bond.Nominal, err = rates.Convert(bond.Nominal, currency); err != nil {
+				return nil, fmt.Errorf("bond %s nominal in %s: %w", uid, currency, err)
+			}
+			if bond.NKD, err = rates.Convert(bond.NKD, currency); err != nil {
+				return nil, fmt.Errorf("bond %s accrued interest in %s: %w", uid, currency, err)
+			}
+		}
+		bonds[key] = bond
 	}
 	return bonds, nil
 }

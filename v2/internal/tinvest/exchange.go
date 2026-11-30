@@ -176,6 +176,10 @@ type getBondsResponse struct {
 	Instruments []Bond `json:"instruments"`
 }
 
+type getBondByResponse struct {
+	Instrument Bond `json:"instrument"`
+}
+
 type getEtfsResponse struct {
 	Instruments []Etf `json:"instruments"`
 }
@@ -230,4 +234,26 @@ func (c *Client) GetEtfs(ctx context.Context, status InstrumentStatus) ([]Etf, e
 		return nil, fmt.Errorf("%s: unmarshal response: %w", method, err)
 	}
 	return response.Instruments, nil
+}
+
+// GetBondBy — карточка одной облигации, в том числе погашенной или снятой с торгов.
+func (c *Client) GetBondBy(ctx context.Context, idType InstrumentIDType, classCode, id string) (*Bond, error) {
+	const method = "InstrumentsService/BondBy"
+
+	type request struct {
+		IDType    InstrumentIDType `json:"idType"`
+		ClassCode string           `json:"classCode,omitempty"`
+		ID        string           `json:"id"`
+	}
+
+	data, err := c.DoRequest(ctx, method, request{IDType: idType, ClassCode: classCode, ID: id})
+	if err != nil {
+		return nil, err
+	}
+
+	var response getBondByResponse
+	if err := json.Unmarshal(data, &response); err != nil {
+		return nil, fmt.Errorf("%s: unmarshal response: %w", method, err)
+	}
+	return &response.Instrument, nil
 }

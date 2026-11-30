@@ -70,6 +70,12 @@ var migrations = []string{
 		position   INTEGER NOT NULL,
 		PRIMARY KEY (account_id, key)
 	) STRICT`,
+	`CREATE TABLE bonds (
+		uid        TEXT PRIMARY KEY,
+		raw        TEXT NOT NULL,
+		fetched_at INTEGER NOT NULL,
+		not_found  INTEGER NOT NULL
+	) STRICT`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

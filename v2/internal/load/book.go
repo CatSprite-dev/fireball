@@ -30,6 +30,8 @@ type book struct {
 	indexUIDs   map[string]string // тикер индекса → uid
 	logos       map[string]bool   // имена логотипов, которые уже скачаны
 
+	bondCurrencies map[string]string // ключ облигации → валюта номинала; нет ключа — неизвестна
+
 	targets       map[string][]Target      // ID счёта → цели Пропорций
 	targetEntries map[string]ExchangeEntry // uid инструмента из целей → карточка справочника биржи
 }
@@ -97,10 +99,14 @@ func (l *Loader) readBook(ctx context.Context) (*book, error) {
 	if err != nil {
 		return nil, err
 	}
+	bondCurrencies, err := l.readBondCurrencies(ctx, events, cur.ByAsset)
+	if err != nil {
+		return nil, err
+	}
 	return &book{
 		accounts: data, events: events, cur: cur, currencies: currencies,
 		instruments: instruments, indexUIDs: indexUIDs, logos: logos,
-		targets: targets, targetEntries: targetEntries,
+		bondCurrencies: bondCurrencies, targets: targets, targetEntries: targetEntries,
 	}, nil
 }
 
@@ -136,7 +142,7 @@ func (b *book) firstDay() time.Time {
 }
 
 // candleUIDs — чьи свечи нужны расчёту: все инструменты бумаг из позиций, биржевые инструменты
-// валют, курсы которых нужны событиям, и индексы indexUIDs. По возрастанию uid.
+// валют, курсы которых нужны (rateCurrencies), и индексы indexUIDs. По возрастанию uid.
 func (b *book) candleUIDs(base string) []string {
 	uids := make(map[string]bool)
 	byKey := uidsByKey(b.events, b.cur.ByAsset)
@@ -148,7 +154,7 @@ func (b *book) candleUIDs(base string) []string {
 			uids[uid] = true
 		}
 	}
-	for code := range neededCurrencies(b.events, b.cur, base) {
+	for code := range b.rateCurrencies(base) {
 		if instrument, ok := b.cur.Exchange[code]; ok {
 			uids[instrument.UID] = true
 		}
@@ -219,6 +225,18 @@ func uidsByKey(events []ledger.Event, currencyByAsset map[string]string) map[str
 		})
 	}
 	return result
+}
+
+// rateCurrencies — валюты, курсы которых нужны книге: валюты событий (neededCurrencies)
+// и валюты номинала облигаций — их номинал и НКД переводятся в base.
+func (b *book) rateCurrencies(base string) map[string]bool {
+	needed := neededCurrencies(b.events, b.cur, base)
+	for _, code := range b.bondCurrencies {
+		if code != base {
+			needed[code] = true
+		}
+	}
+	return needed
 }
 
 // neededCurrencies — валюты, курсы которых нужны событиям: валюты сумм не в base и валюты-активы.

@@ -1,6 +1,7 @@
 package load
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/CatSprite-dev/fireball/v2/internal/convert"
 	"github.com/CatSprite-dev/fireball/v2/internal/ledger"
 	"github.com/CatSprite-dev/fireball/v2/internal/money"
+	"github.com/CatSprite-dev/fireball/v2/internal/snapshot"
 	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
 )
 
@@ -38,8 +40,9 @@ func TestAssemble(t *testing.T) {
 			"CNY": {UID: "cny-tom", Nominal: decimal.NewFromInt(1)},
 			"HKD": {UID: "hkd-tom", Nominal: decimal.NewFromInt(1)},
 		}},
-		instruments: map[string]tinvest.Instrument{"a-uid": {UID: "a-uid", Currency: "usd"}},
-		indexUIDs:   map[string]string{"MCFTR": "index-uid", "RUSFARIND": "rusfar-uid"},
+		instruments:    map[string]tinvest.Instrument{"a-uid": {UID: "a-uid", Currency: "usd"}},
+		indexUIDs:      map[string]string{"MCFTR": "index-uid", "RUSFARIND": "rusfar-uid"},
+		bondCurrencies: map[string]string{"b": "RUB"},
 		// в целях бумага в юанях, которой нет в книге, и бумага в валюте без биржевого инструмента.
 		targets: map[string][]Target{"acc": {{Key: "c", UID: "c-uid", Weight: "50"}, {Key: "z", UID: "z-uid", Weight: "50"}}},
 		targetEntries: map[string]ExchangeEntry{
@@ -162,5 +165,105 @@ func TestBrokerCash(t *testing.T) {
 		if !got[id].Equal(decimal.RequireFromString(w)) {
 			t.Errorf("%s: got %s, want %s", id, got[id], w)
 		}
+	}
+}
+
+func TestAssembleBondCurrencies(t *testing.T) {
+	msk := time.FixedZone("MSK", 3*60*60)
+	day := func(d int) time.Time { return time.Date(2026, time.November, d, 0, 0, 0, 0, time.UTC) }
+	at := func(d int) time.Time { return time.Date(2026, time.November, d, 12, 0, 0, 0, msk) }
+	quote := func(s string) tinvest.Quotation {
+		v := decimal.RequireFromString(s)
+		units := v.Truncate(0)
+		return tinvest.Quotation{Units: units.String(), Nano: int32(v.Sub(units).Shift(9).IntPart())}
+	}
+	candle := func(d int, close string) tinvest.Candle { return tinvest.Candle{Time: at(d), Close: quote(close)} }
+	buy := func(asset, amount string) ledger.Event {
+		return ledger.Event{
+			AccountID: "acc", OperationID: asset, Date: at(2), OperationKind: ledger.KindBuy,
+			AssetUID: asset, InstrumentUID: asset + "-uid", InstrumentKind: ledger.InstrumentBond, Quantity: decimal.NewFromInt(1),
+			Amount: money.Money{Amount: decimal.RequireFromString(amount), Currency: "RUB"},
+		}
+	}
+	accrued := func(d int, nominal, nkd string) tinvest.AccruedInterest {
+		return tinvest.AccruedInterest{Date: at(d), Nominal: quote(nominal), Value: quote(nkd)}
+	}
+	book := func(currencies map[string]string) *book {
+		return &book{
+			// юаневая ОФЗ «c» (номинал 10 000 юаней, как ОФЗ 33 CNY), квазивалютная «u» (номинал 1 000 долларов,
+			// торги в рублях), рублёвая «r».
+			events: []ledger.Event{buy("c", "-120000"), buy("u", "-90000"), buy("r", "-1000")},
+			cur: convert.Currencies{Exchange: map[string]convert.CurrencyInstrument{
+				"CNY": {UID: "cny-tom", Nominal: decimal.NewFromInt(1)},
+				"USD": {UID: "usd-tom", Nominal: decimal.NewFromInt(1)},
+			}},
+			bondCurrencies: currencies,
+		}
+	}
+	candles := map[string][]tinvest.Candle{
+		// курс юаня 12 три дня назад и 12.3135 сегодня; доллара — 90 и 95.
+		"cny-tom": {candle(2, "12"), candle(5, "12.3135")},
+		"usd-tom": {candle(2, "90"), candle(5, "95")},
+		"c-uid":   {candle(2, "97"), candle(5, "96.87")},
+		"u-uid":   {candle(5, "100")},
+		"r-uid":   {candle(5, "101")},
+	}
+	accruedAll := map[string][]tinvest.AccruedInterest{
+		"c-uid": {accrued(2, "10000", "300"), accrued(5, "10000", "333.7")},
+		"u-uid": {accrued(2, "1000", "10"), accrued(5, "1000", "12")},
+		"r-uid": {accrued(2, "1000", "5"), accrued(5, "1000", "7")},
+	}
+	all := map[string]string{"c": "CNY", "u": "USD", "r": "RUB"}
+
+	d, err := assemble(book(all), candles, accruedAll, "RUB", day(5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	value := func(key string, on int) decimal.Decimal {
+		t.Helper()
+		percent, ok := d.Market.Prices[key].At(day(on))
+		if !ok {
+			t.Fatalf("нет цены %s на %d", key, on)
+		}
+		price, nkd, ok := snapshot.BondPrice(percent, d.Market.Bonds[key], day(on))
+		if !ok {
+			t.Fatalf("нет номинала %s на %d", key, on)
+		}
+		return price.Value.Add(nkd).Round(2)
+	}
+	checks := []struct {
+		name string
+		got  decimal.Decimal
+		want string
+	}{
+		// 96,87 % × 10 000 / 100 + 333,70 = 10 020,70 юаня × 12,3135.
+		{"юаневая сегодня", value("c", 5), "123389.89"},
+		// три дня назад — по курсу того дня: (97 % × 10 000 / 100 + 300) × 12.
+		{"юаневая в прошлом", value("c", 2), "120000"},
+		// квазивалютная: (100 % × 1 000 / 100 + 12) × 95.
+		{"квазивалютная", value("u", 5), "96140"},
+		// рублёвая — как раньше: 101 % × 1 000 / 100 + 7.
+		{"рублёвая", value("r", 5), "1017"},
+	}
+	for _, c := range checks {
+		if !c.got.Equal(decimal.RequireFromString(c.want)) {
+			t.Errorf("%s = %s, want %s", c.name, c.got, c.want)
+		}
+	}
+
+	// валюта номинала неизвестна — ошибка с uid бумаги, а не тихий рубль.
+	_, err = assemble(book(map[string]string{"c": "CNY", "r": "RUB"}), candles, accruedAll, "RUB", day(5))
+	if err == nil || !strings.Contains(err.Error(), "u-uid") {
+		t.Errorf("без валюты номинала: err = %v, want с u-uid", err)
+	}
+	// курса на день номинала нет — тоже ошибка с uid.
+	noRate := map[string][]tinvest.Candle{}
+	for uid, list := range candles {
+		noRate[uid] = list
+	}
+	noRate["usd-tom"] = []tinvest.Candle{candle(5, "95")}
+	_, err = assemble(book(all), noRate, accruedAll, "RUB", day(5))
+	if err == nil || !strings.Contains(err.Error(), "u-uid") {
+		t.Errorf("без курса: err = %v, want с u-uid", err)
 	}
 }
