@@ -139,6 +139,22 @@ func recentStart(now time.Time) time.Time {
 	return series.Day(now).AddDate(0, 0, -targetHistory)
 }
 
+// TargetAccounts — счета, у которых в базе есть цели Пропорций, по возрастанию ID.
+func (l *Loader) TargetAccounts(ctx context.Context) ([]string, error) {
+	rows, err := l.st.Targets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, row := range rows {
+		if !slices.Contains(ids, row.AccountID) {
+			ids = append(ids, row.AccountID)
+		}
+	}
+	slices.Sort(ids)
+	return ids, nil
+}
+
 // SyncTargets докачивает только то, чего не хватает целям счёта accountID: свечи их инструментов
 // и курсы их валют, которые ещё ни разу не качались (за targetHistory дней), и логотипы.
 // Остальные шаги Sync не запускаются: уже скачанное обновит обычный Sync.

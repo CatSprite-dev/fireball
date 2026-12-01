@@ -12,17 +12,18 @@ import (
 	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
 )
 
-// Sync обновляет базу у брокера и ничего не возвращает, кроме ошибки. Без клиента брокера — ErrNoToken.
-// Ошибка брокера в одной таблице не останавливает остальные. Общая ошибка — если не удалось ничего
+// Sync обновляет базу у брокера. Без клиента брокера — ErrNoToken.
+// Ошибка брокера в одной таблице не останавливает остальные. Общая ошибка err — если не удалось ничего
 // или не удался первый шаг (счета): без него синхронизация не состоялась, даже если шаги без брокера
 // (например, логотипы, которых нечего качать) прошли. Если счета не дошли до брокера по сети,
 // остальные шаги не запускаются: без сети каждый из них упёрся бы в те же повторы клиента.
-// full — пересинхронизировать операции: у каждого счёта скачать все с открытия и заменить в базе
-// целиком (удалённые брокером исчезают). Остальные шаги — как обычно.
-// Удачная синхронизация записывает своё время (Data.SyncedAt).
-func (l *Loader) Sync(ctx context.Context, full bool) error {
+// SyncReport — ошибки всех шагов, которые не прошли, и при err == nil: считать ли синхронизацию с ними
+// удачной, решает вызывающий (обычное обновление — да, Resync — нет).
+// На пустой базе (первый запуск, Resync) каждый шаг скачивает всё.
+// Синхронизация без общей ошибки записывает своё время (Data.SyncedAt).
+func (l *Loader) Sync(ctx context.Context) (SyncReport, error) {
 	if !l.Connected() {
-		return ErrNoToken
+		return SyncReport{}, ErrNoToken
 	}
 	start := time.Now()
 	steps := []struct {
@@ -30,7 +31,7 @@ func (l *Loader) Sync(ctx context.Context, full bool) error {
 		sync  func(context.Context) error
 	}{
 		{"accounts", l.syncAccounts},
-		{"operations", func(ctx context.Context) error { return l.syncOperations(ctx, full) }},
+		{"operations", l.syncOperations},
 		{"portfolios", l.syncPortfolios},
 		{"instruments", l.syncInstruments},
 		{"exchange", l.syncExchange},
@@ -40,28 +41,74 @@ func (l *Loader) Sync(ctx context.Context, full bool) error {
 		{"accrued", l.syncAccrued},
 	}
 
-	var errs []error
+	var report SyncReport
 	var accountsErr error
 	for i, step := range steps {
 		err := step.sync(ctx)
 		if i == 0 && IsNetworkError(err) {
-			return fmt.Errorf("sync stopped after %s, broker unreachable (%s): %w", step.table, time.Since(start).Round(time.Millisecond), err)
+			err = fmt.Errorf("sync stopped after %s, broker unreachable (%s): %w", step.table, time.Since(start).Round(time.Millisecond), err)
+			return SyncReport{Failed: []error{err}}, err
 		}
 		if err != nil {
 			l.logger.Warn("sync failed", "table", step.table, "error", err)
-			errs = append(errs, fmt.Errorf("sync %s: %w", step.table, err))
+			report.Failed = append(report.Failed, fmt.Errorf("sync %s: %w", step.table, err))
 			if i == 0 {
 				accountsErr = err
 			}
 		}
 	}
-	if len(errs) == len(steps) || accountsErr != nil {
-		return errors.Join(errs...)
+	if len(report.Failed) == len(steps) || accountsErr != nil {
+		return report, errors.Join(report.Failed...)
 	}
 	if err := l.st.SaveSyncStates(ctx, []store.SyncState{{Source: syncSource, Key: syncKeyLast, SyncedTo: start.UTC().Format(time.RFC3339)}}); err != nil {
-		return fmt.Errorf("save sync time: %w", err)
+		return report, fmt.Errorf("save sync time: %w", err)
 	}
-	l.logger.Info("synced", "full", full, "tables", len(steps)-len(errs), "failed", len(errs), "duration", time.Since(start))
+	l.logger.Info("synced", "tables", len(steps)-len(report.Failed), "failed", len(report.Failed), "duration", time.Since(start))
+	return report, nil
+}
+
+// SyncReport — итог Sync по шагам.
+type SyncReport struct {
+	Failed []error // ошибки шагов, которые не прошли, по порядку шагов; пусто — прошли все
+}
+
+// Resync скачивает у брокера всё заново, как при первом запуске, во временную базу рядом с рабочей
+// (store.OpenTemp); рабочая тем временем не меняется. Удачно — только если прошли все шаги Sync:
+// тогда брокерские таблицы рабочей базы одной транзакцией заменяются скачанным, цели Пропорций остаются.
+// Ошибка — рабочая база прежняя. Временная база удаляется в любом случае.
+// Свечи и логотипы бумаг, которые есть только в целях, Resync не скачивает: целей во временной базе
+// нет. Их докачивает SyncTargets после Resync для каждого счёта из TargetAccounts.
+func (l *Loader) Resync(ctx context.Context) (err error) {
+	if !l.Connected() {
+		return ErrNoToken
+	}
+	start := time.Now()
+	tmp, err := l.st.OpenTemp(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if removeErr := l.st.RemoveTemp(); removeErr != nil && err == nil {
+			err = removeErr
+		}
+	}()
+
+	fresh := New(tmp, l.base, l.logger)
+	fresh.client.Store(l.api())
+	report, syncErr := fresh.Sync(ctx)
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close temp db: %w", err)
+	}
+	if syncErr != nil {
+		return syncErr
+	}
+	if len(report.Failed) > 0 {
+		return errors.Join(report.Failed...)
+	}
+	if err := l.st.ReplaceFromTemp(ctx); err != nil {
+		return err
+	}
+	l.logger.Info("resynced", "duration", time.Since(start))
 	return nil
 }
 

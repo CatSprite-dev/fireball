@@ -6,6 +6,7 @@ import AccountsFilter from './components/overview/AccountsFilter.vue'
 import PeriodSwitch from './components/overview/PeriodSwitch.vue'
 import TokenScreen from './components/TokenScreen.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
+import ResyncScreen from './components/ResyncScreen.vue'
 import {PortfolioService} from '../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
 import {dateOf, dateTime, day} from './format'
 import {connected, syncStatus} from './data'
@@ -63,6 +64,12 @@ function changeToken() {
   settings.value = false
   changingToken.value = true
 }
+// «Скачать всё заново» подтверждено в настройках: заглушка на всё окно, остальное недоступно (inert).
+const resyncing = ref(false)
+function resync() {
+  settings.value = false
+  resyncing.value = true
+}
 function tokenAccepted() {
   connected.value = true
   changingToken.value = false
@@ -81,7 +88,7 @@ function refresh() {
   <!-- Идёт синхронизация: тонкая полоса сверху на всю ширину, ничего не перекрывает и не сдвигает. -->
   <div v-if="syncStatus?.running" class="progress" aria-hidden="true"><span></span></div>
   <!-- Брокер не принял токен: данные из базы показываются как обычно, сверху — полоса. -->
-  <div v-if="syncStatus?.result === 'unauthorized'" class="banner" role="alert">
+  <div v-if="syncStatus?.result === 'unauthorized'" class="banner" role="alert" :inert="resyncing">
     <span>
       Токен больше не принимается брокером.
       <template v-if="syncStatus.syncedAt">Показаны данные от {{ dateOf(syncStatus.syncedAt) }}.</template>
@@ -89,7 +96,7 @@ function refresh() {
     <button type="button" @click="changeToken">Ввести новый токен</button>
   </div>
   <!-- Шапка — полоса под кнопками окна macOS: окно тянется за её фон, кнопки и списки таскать нельзя. -->
-  <header class="header">
+  <header class="header" :inert="resyncing">
     <div class="cell brand">
       <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
         <circle cx="15" cy="12" r="6.5" fill="var(--me)" />
@@ -148,7 +155,7 @@ function refresh() {
     </div>
   </header>
 
-  <main class="main">
+  <main class="main" :inert="resyncing">
     <!-- KeepAlive: при уходе на другую вкладку «Обзор» и «Пропорции» не уничтожаются — режим графика,
          галочки, сортировка, счёт и введённые цели сохраняются, данные заново не запрашиваются. -->
     <KeepAlive>
@@ -157,7 +164,8 @@ function refresh() {
     </KeepAlive>
     <div v-if="tab === 'Как считается'" class="empty">Раздел «{{ tab }}» пока не готов.</div>
   </main>
-  <SettingsPanel v-if="settings" @close="settings = false" @change-token="changeToken" />
+  <SettingsPanel v-if="settings" @close="settings = false" @change-token="changeToken" @resync="resync" />
+  <ResyncScreen v-if="resyncing" @done="resyncing = false" />
   </template>
 </template>
 

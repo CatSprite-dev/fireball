@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -16,35 +17,64 @@ import (
 	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
 )
 
-// gateSource — источник, у которого Sync ждёт, пока не закроют gate, и возвращает err.
+// gateSource — источник, у которого Sync ждёт, пока не закроют gate, и возвращает err; Resync
+// возвращает resyncErr, SyncTargets — targetsErr; счета с целями в базе — targetAccounts.
+// calls — по порядку: sync, resync, targets <счёт>, read.
 type gateSource struct {
-	mu     sync.Mutex
-	gate   chan struct{}
-	err    error
-	syncs  int
-	full   []bool
-	synced time.Time
+	mu             sync.Mutex
+	gate           chan struct{}
+	err            error
+	resyncErr      error
+	targetsErr     error
+	targetAccounts []string
+	syncs          int
+	calls          []string
+	synced         time.Time
 }
 
-func (f *gateSource) Sync(_ context.Context, full bool) error {
+func (f *gateSource) Sync(context.Context) (load.SyncReport, error) {
 	f.mu.Lock()
 	f.syncs++
-	f.full = append(f.full, full)
+	f.calls = append(f.calls, "sync")
 	gate, err := f.gate, f.err
 	f.mu.Unlock()
 	if gate != nil {
 		<-gate
 	}
-	return err
+	return load.SyncReport{}, err
+}
+
+func (f *gateSource) TargetAccounts(context.Context) ([]string, error) { return f.targetAccounts, nil }
+
+func (f *gateSource) Resync(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "resync")
+	return f.resyncErr
+}
+
+func (f *gateSource) SyncTargets(_ context.Context, accountID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "targets "+accountID)
+	return f.targetsErr
 }
 
 func (f *gateSource) Read(context.Context) (*load.Data, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "read")
 	return &load.Data{Portfolio: &load.Portfolio{}, SyncedAt: f.synced}, nil
+}
+
+func (f *gateSource) log() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return strings.Join(f.calls, " ")
 }
 func (f *gateSource) Connect(context.Context, string) error                    { return nil }
 func (f *gateSource) Connected() bool                                          { return true }
 func (f *gateSource) SaveTargets(context.Context, string, []load.Target) error { return nil }
-func (f *gateSource) SyncTargets(context.Context, string) error                { return nil }
 
 func (f *gateSource) count() int {
 	f.mu.Lock()
@@ -95,14 +125,42 @@ func TestRefreshOnlyOneAtATime(t *testing.T) {
 		t.Errorf("событий состояния %d, want 2", len(changed))
 	}
 
-	// после конца — снова можно; полная перекачка доходит до Sync с full.
+	// после конца — снова можно.
 	src.gate = nil
 	if !s.ResyncAll() {
 		t.Fatal("полная перекачка не запустилась")
 	}
 	waitIdle(t, s)
-	if len(src.full) != 2 || src.full[0] || !src.full[1] {
-		t.Errorf("full по синхронизациям: %v, want [false true]", src.full)
+}
+
+// Полная перекачка: Resync, при успехе — докачка для счетов с целями из базы (её ошибка перекачку
+// не отменяет) и новые данные. Не удалась — докачки для целей нет, данные из базы, итог — ошибка перекачки.
+func TestResyncAll(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		resyncErr  error
+		targetsErr error
+		calls      string
+		result     string
+		text       string
+	}{
+		{"успех", nil, nil, "resync targets acc1 targets acc2 read", SyncOK, ""},
+		{"цели не докачались", nil, errors.New("candles: timeout"), "resync targets acc1 targets acc2 read", SyncOK, ""},
+		{"сбой", errors.New("sync exchange: internal error"), nil, "resync read", SyncError, "sync exchange: internal error"},
+	} {
+		// данных в памяти нет: счета с целями берутся из базы.
+		src := &gateSource{targetAccounts: []string{"acc1", "acc2"}, resyncErr: c.resyncErr, targetsErr: c.targetsErr}
+		s, _ := newGateService(src)
+		if !s.ResyncAll() {
+			t.Fatalf("%s: перекачка не запустилась", c.name)
+		}
+		waitIdle(t, s)
+		if got := src.log(); got != c.calls {
+			t.Errorf("%s: вызовы %q, want %q", c.name, got, c.calls)
+		}
+		if got := s.SyncStatus(); got.Result != c.result || got.Error != c.text {
+			t.Errorf("%s: %+v, want %s %q", c.name, got, c.result, c.text)
+		}
 	}
 }
 

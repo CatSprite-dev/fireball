@@ -25,17 +25,21 @@ const EventDataUpdated = "data:updated"
 // EventSyncStatus — событие для окна: состояние синхронизации изменилось, его надо запросить (SyncStatus).
 const EventSyncStatus = "sync:status"
 
-// Source — откуда сервис берёт данные: Sync обновляет базу у брокера (full — с полной перекачкой
-// операций), Read собирает данные из базы.
+// Source — откуда сервис берёт данные: Sync обновляет базу у брокера (в отчёте — ошибки шагов, которые
+// не прошли; удачной синхронизацию делает err == nil), Read собирает данные из базы,
+// Resync скачивает всё заново во временную базу и подменяет ею рабочую, только если прошли все шаги.
 // Connect проверяет токен и подключает брокера; Connected — подключён ли он.
-// SaveTargets заменяет цели Пропорций счёта; SyncTargets докачивает только то, чего им не хватает.
+// SaveTargets заменяет цели Пропорций счёта; SyncTargets докачивает только то, чего им не хватает;
+// TargetAccounts — счета, у которых в базе есть цели.
 type Source interface {
-	Sync(ctx context.Context, full bool) error
+	Sync(ctx context.Context) (load.SyncReport, error)
+	Resync(ctx context.Context) error
 	Read(ctx context.Context) (*load.Data, error)
 	Connect(ctx context.Context, token string) error
 	Connected() bool
 	SaveTargets(ctx context.Context, accountID string, targets []load.Target) error
 	SyncTargets(ctx context.Context, accountID string) error
+	TargetAccounts(ctx context.Context) ([]string, error)
 }
 
 // PortfolioService — сервис портфеля для окна. Держит текущие данные: методы окна читают

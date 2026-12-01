@@ -24,7 +24,12 @@ type slowSource struct {
 	synced   []string
 }
 
-func (f *slowSource) Sync(context.Context, bool) error { <-f.syncGate; return nil }
+func (f *slowSource) Sync(context.Context) (load.SyncReport, error) {
+	<-f.syncGate
+	return load.SyncReport{}, nil
+}
+func (f *slowSource) Resync(context.Context) error                     { return nil }
+func (f *slowSource) TargetAccounts(context.Context) ([]string, error) { return nil, nil }
 
 func (f *slowSource) Read(context.Context) (*load.Data, error) {
 	f.mu.Lock()

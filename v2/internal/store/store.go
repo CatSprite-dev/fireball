@@ -12,6 +12,7 @@ import (
 
 type Store struct {
 	conn   *sql.DB
+	path   string
 	logger *slog.Logger
 }
 
@@ -33,7 +34,7 @@ func Open(ctx context.Context, path string, logger *slog.Logger) (*Store, error)
 		return nil, fmt.Errorf("ping sqlite: %w", err)
 	}
 
-	s := &Store{conn: conn, logger: logger}
+	s := &Store{conn: conn, path: path, logger: logger}
 	if err := s.migrate(ctx); err != nil {
 		conn.Close()
 		return nil, err

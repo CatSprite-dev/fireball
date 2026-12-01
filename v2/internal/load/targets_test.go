@@ -124,6 +124,11 @@ func TestSyncTargets(t *testing.T) {
 	if err := st.SaveTargets(ctx, "acc2", []store.Target{{Key: "other-key", UID: "other", Weight: "100"}}); err != nil {
 		t.Fatal(err)
 	}
+	l := New(st, "RUB", logger)
+	// счета с целями — из базы, каждый один раз.
+	if ids, err := l.TargetAccounts(ctx); err != nil || !slices.Equal(ids, []string{"acc1", "acc2"}) {
+		t.Errorf("TargetAccounts = %v, %v; want [acc1 acc2]", ids, err)
+	}
 	// свечи и логотип SBER уже есть: SyncTargets их не трогает.
 	if err := st.SaveSyncStates(ctx, []store.SyncState{{Source: candlesSource, Key: "sber", SyncedTo: "2026-11-01"}}); err != nil {
 		t.Fatal(err)
@@ -132,7 +137,6 @@ func TestSyncTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	l := New(st, "RUB", logger)
 	l.UseToken("token")
 	if err := l.SyncTargets(ctx, "acc1"); err != nil {
 		t.Fatal(err)

@@ -20,9 +20,10 @@ Events.On('data:updated', () => {
 
 // Состояние синхронизации с брокером: идёт ли обновление, итог последнего, время последнего удачного.
 // Go шлёт sync:status при каждой смене — окно запрашивает его заново. null — ещё не знаем.
+// loadSyncStatus можно позвать и самому, чтобы точно получить состояние не старше вызова.
 export const syncStatus = ref<SyncStatus | null>(null)
 let statusRequest = 0
-async function loadSyncStatus() {
+export async function loadSyncStatus() {
   const current = ++statusRequest
   try {
     const status = await PortfolioService.SyncStatus()

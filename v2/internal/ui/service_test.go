@@ -41,10 +41,14 @@ func (f *fakeSource) SaveTargets(context.Context, string, []load.Target) error {
 
 func (f *fakeSource) SyncTargets(context.Context, string) error { return nil }
 
-func (f *fakeSource) Sync(context.Context, bool) error {
+func (f *fakeSource) Resync(context.Context) error { return nil }
+
+func (f *fakeSource) Sync(context.Context) (load.SyncReport, error) {
 	f.syncs++
-	return f.syncErr
+	return load.SyncReport{}, f.syncErr
 }
+
+func (f *fakeSource) TargetAccounts(context.Context) ([]string, error) { return nil, nil }
 
 func (f *fakeSource) Read(context.Context) (*load.Data, error) {
 	if f.readErr != nil {

@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import {onBeforeUnmount, onMounted, ref} from 'vue'
-import {PortfolioService} from '../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
 import {dateTime} from '../format'
-import {errorText, syncStatus} from '../data'
+import {syncStatus} from '../data'
 
 // Панель «Настройки» справа поверх окна, как «Другие показатели»: токен и данные.
-const emit = defineEmits<{close: []; changeToken: []}>()
+// resync — человек подтвердил «Скачать всё заново»: дальше заглушка на всё окно (ResyncScreen).
+const emit = defineEmits<{close: []; changeToken: []; resync: []}>()
 
 const closeButton = ref<HTMLButtonElement | null>(null)
 function onKey(e: KeyboardEvent) {
@@ -17,17 +17,8 @@ onMounted(() => {
 })
 onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
 
-// «Пересинхронизировать всё» — после подтверждения прямо в панели.
+// «Скачать всё заново» — подтверждение прямо в панели.
 const confirming = ref(false)
-const message = ref('')
-async function resync() {
-  confirming.value = false
-  try {
-    message.value = (await PortfolioService.ResyncAll()) ? '' : 'Обновление уже идёт, попробуйте после него'
-  } catch (e) {
-    message.value = errorText(e)
-  }
-}
 </script>
 
 <template>
@@ -57,16 +48,15 @@ async function resync() {
         <template v-else>Ещё не обновлялись</template>
       </span>
       <template v-if="confirming">
-        <p class="note">Скачать все операции заново? Это займёт около минуты.</p>
+        <p class="note">Скачать всё заново? Это займёт около двух минут, окно в это время не закрывайте.</p>
         <span class="actions">
-          <button type="button" class="action strong" @click="resync">Скачать</button>
+          <button type="button" class="action strong" @click="emit('resync')">Скачать</button>
           <button type="button" class="action" @click="confirming = false">Отмена</button>
         </span>
       </template>
-      <button v-else type="button" class="action" :disabled="syncStatus?.running" @click="confirming = true; message = ''">
-        Пересинхронизировать всё
+      <button v-else type="button" class="action" :disabled="syncStatus?.running" @click="confirming = true">
+        Скачать всё заново
       </button>
-      <p v-if="message" class="note muted">{{ message }}</p>
       <p v-if="syncStatus?.result === 'error'" class="note muted">Последнее обновление не удалось: {{ syncStatus.error }}</p>
     </section>
     <div class="rest"></div>

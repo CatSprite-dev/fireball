@@ -42,39 +42,6 @@ func (s *Store) SaveOperations(ctx context.Context, ops []Operation) error {
 	return nil
 }
 
-// ReplaceOperations заменяет все операции счёта accountID на ops одной транзакцией: каких нет в ops,
-// те удаляются. Ошибка — в базе остаются прежние операции счёта.
-func (s *Store) ReplaceOperations(ctx context.Context, accountID string, ops []Operation) error {
-	tx, err := s.conn.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin replace operations %s: %w", accountID, err)
-	}
-	defer tx.Rollback()
-
-	if _, err := tx.ExecContext(ctx, "DELETE FROM operations WHERE account_id = ?", accountID); err != nil {
-		return fmt.Errorf("clear operations %s: %w", accountID, err)
-	}
-	stmt, err := tx.PrepareContext(ctx, "INSERT INTO operations (account_id, id, date, raw) VALUES (?, ?, ?, ?)")
-	if err != nil {
-		return fmt.Errorf("prepare replace operations %s: %w", accountID, err)
-	}
-	defer stmt.Close()
-
-	for _, op := range ops {
-		if op.AccountID != accountID {
-			return fmt.Errorf("replace operations %s: operation %s belongs to %s", accountID, op.ID, op.AccountID)
-		}
-		if _, err := stmt.ExecContext(ctx, accountID, op.ID, op.Date.UnixNano(), string(op.Raw)); err != nil {
-			return fmt.Errorf("save operation %s/%s: %w", accountID, op.ID, err)
-		}
-	}
-
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit replace operations %s: %w", accountID, err)
-	}
-	return nil
-}
-
 // Operations возвращает операции счёта accountID по возрастанию даты, при равной дате — по ID.
 func (s *Store) Operations(ctx context.Context, accountID string) ([]Operation, error) {
 	rows, err := s.conn.QueryContext(ctx,

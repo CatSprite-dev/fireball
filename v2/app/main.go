@@ -51,6 +51,10 @@ func run(logger *slog.Logger) error {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
 		return fmt.Errorf("create db dir: %w", err)
 	}
+	// Временная база от перекачки, прерванной закрытием программы, больше не нужна.
+	if err := store.RemoveTemp(dbPath, logger); err != nil {
+		logger.Warn("temp db not removed", "error", err)
+	}
 	st, err := store.Open(ctx, dbPath, logger)
 	if err != nil {
 		return fmt.Errorf("open store: %w", err)

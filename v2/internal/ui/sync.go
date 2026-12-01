@@ -46,39 +46,40 @@ func (s *PortfolioService) SyncStatus() SyncStatus {
 // не подключён — ничего не делает и возвращает false.
 func (s *PortfolioService) Refresh() bool { return s.begin(false) }
 
-// ResyncAll — то же с полной перекачкой операций всех счетов (load.Sync с full): удалённые брокером
-// операции исчезают. Свечи, НКД, справочники, логотипы и цели не перекачиваются.
+// ResyncAll — то же, но всё скачивается заново, как при первом запуске (load.Resync): во временную базу,
+// которая подменяет рабочую, только если прошли все шаги. Потом докачивается то, чего не хватает целям
+// Пропорций. Не удалось — рабочая база прежняя, данные из неё.
 func (s *PortfolioService) ResyncAll() bool { return s.begin(true) }
 
 // begin занимает обновление и запускает его в фоне; false — оно уже идёт или брокер не подключён.
-func (s *PortfolioService) begin(full bool) bool {
+func (s *PortfolioService) begin(resync bool) bool {
 	if !s.source.Connected() || !s.syncing.CompareAndSwap(false, true) {
 		return false
 	}
 	s.statusChanged()
-	go s.run(s.background(), full)
+	go s.run(s.background(), resync)
 	return true
 }
 
 // refresh — обновление в этой горутине: если другое уже идёт, ничего не делает (а again, если поднят,
 // подхватит то обновление по окончании).
-func (s *PortfolioService) refresh(ctx context.Context, full bool) {
+func (s *PortfolioService) refresh(ctx context.Context, resync bool) {
 	if !s.syncing.CompareAndSwap(false, true) {
 		return
 	}
 	s.statusChanged()
-	s.run(ctx, full)
+	s.run(ctx, resync)
 }
 
-// run — занятое обновление: синхронизация и новые данные. Если синхронизация не удалась, данные
-// собираются из того, что есть в базе; если собрать не удалось — остаются старые. Пока шло обновление,
-// мог прийти новый токен (again) — тогда сразу ещё одно.
-func (s *PortfolioService) run(ctx context.Context, full bool) {
+// run — занятое обновление: синхронизация (при resync — полная перекачка) и новые данные. Если
+// синхронизация не удалась, данные собираются из того, что есть в базе; если собрать не удалось —
+// остаются старые. Пока шло обновление, мог прийти новый токен (again) — тогда сразу ещё одно, обычное.
+func (s *PortfolioService) run(ctx context.Context, resync bool) {
 	for {
 		s.again.Store(false)
-		err := s.source.Sync(ctx, full)
+		err := s.sync(ctx, resync)
 		if err != nil {
-			s.logger.Warn("sync failed, using stored data", "error", err)
+			s.logger.Warn("sync failed, using stored data", "resync", resync, "error", err)
 		}
 		if err := s.publish(ctx); err != nil {
 			s.logger.Error("read failed, keeping previous data", "error", err)
@@ -86,7 +87,7 @@ func (s *PortfolioService) run(ctx context.Context, full bool) {
 		s.statusMu.Lock()
 		s.status = classify(err)
 		s.statusMu.Unlock()
-		full = false
+		resync = false
 		if !s.again.Load() {
 			break
 		}
@@ -97,6 +98,31 @@ func (s *PortfolioService) run(ctx context.Context, full bool) {
 	if s.again.Load() {
 		s.refresh(ctx, false)
 	}
+}
+
+// sync — обычная синхронизация или, при resync, полная перекачка. После удачной перекачки докачивается
+// то, чего не хватает целям Пропорций: во временной базе целей не было. Её ошибка перекачку не отменяет,
+// как при сохранении целей.
+func (s *PortfolioService) sync(ctx context.Context, resync bool) error {
+	if !resync {
+		_, err := s.source.Sync(ctx)
+		return err
+	}
+	if err := s.source.Resync(ctx); err != nil {
+		return err
+	}
+	s.targeting.Lock()
+	defer s.targeting.Unlock()
+	accounts, err := s.source.TargetAccounts(ctx)
+	if err != nil {
+		s.logger.Warn("targets sync skipped, accounts with targets not read", "error", err)
+	}
+	for _, accountID := range accounts {
+		if err := s.source.SyncTargets(ctx, accountID); err != nil {
+			s.logger.Warn("targets sync failed, using stored data", "error", err)
+		}
+	}
+	return nil
 }
 
 // classify — итог синхронизации по её ошибке: токен не принят — по тому же правилу, что в SetToken.
