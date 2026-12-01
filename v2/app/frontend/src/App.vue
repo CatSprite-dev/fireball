@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ref} from 'vue'
+import {computed, onBeforeUnmount, ref, watch} from 'vue'
 import OverviewPage from './components/overview/OverviewPage.vue'
 import ProportionsPage from './components/proportions/ProportionsPage.vue'
 import AccountsFilter from './components/overview/AccountsFilter.vue'
@@ -7,7 +7,7 @@ import PeriodSwitch from './components/overview/PeriodSwitch.vue'
 import TokenScreen from './components/TokenScreen.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import {PortfolioService} from '../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
-import {dateOf, day} from './format'
+import {dateOf, dateTime, day} from './format'
 import {connected, syncStatus} from './data'
 
 const tabs = ['Обзор', 'Пропорции', 'Как считается'] as const
@@ -17,8 +17,44 @@ const tab = ref<(typeof tabs)[number]>('Обзор')
 // null — счета ещё не загружены, выбора пока нет.
 const accountIDs = ref<string[] | null>(null)
 const period = ref('12m')
-// День, на который загружены данные: приходит с карточками «Обзора».
+// День, на который загружены данные: приходит с карточками «Обзора». Показывается, пока удачной
+// синхронизации ещё не было.
 const asOf = ref('')
+
+// Часы окна: «сегодня» в «Обновлено в …» пересчитывается сам, если окно открыто через полночь.
+const now = ref(new Date())
+const clock = setInterval(() => (now.value = new Date()), 30_000)
+
+// «Обновлено только что» — первые 3 секунды после удачного обновления.
+const justUpdated = ref(false)
+let justTimer: ReturnType<typeof setTimeout> | undefined
+watch(() => syncStatus.value?.running, (running, was) => {
+  if (was && !running && syncStatus.value?.result === 'ok') {
+    justUpdated.value = true
+    clearTimeout(justTimer)
+    justTimer = setTimeout(() => (justUpdated.value = false), 3000)
+  }
+})
+onBeforeUnmount(() => {
+  clearInterval(clock)
+  clearTimeout(justTimer)
+})
+
+const hhmm = new Intl.DateTimeFormat('ru-RU', {hour: '2-digit', minute: '2-digit'})
+const ddmm = new Intl.DateTimeFormat('ru-RU', {day: '2-digit', month: '2-digit'})
+// Строка в шапке: идёт обновление, только что, время последнего удачного (сегодня — без даты).
+const updated = computed(() => {
+  const st = syncStatus.value
+  if (st?.running) return 'Обновляю…'
+  if (justUpdated.value) return 'Обновлено только что'
+  if (st?.syncedAt) {
+    const at = new Date(st.syncedAt)
+    return at.toDateString() === now.value.toDateString()
+      ? `Обновлено в ${hhmm.format(at)}`
+      : `Обновлено ${ddmm.format(at)} в ${hhmm.format(at)}`
+  }
+  return asOf.value ? `Данные на ${day(asOf.value)}` : ''
+})
 
 // Смена токена из настроек или полосы «токен не принят»: тот же экран ввода, с «Отменой».
 const changingToken = ref(false)
@@ -42,6 +78,8 @@ function refresh() {
   <!-- Брокер не подключён — вместо окна ввод токена. -->
   <TokenScreen v-if="connected === false || changingToken" :cancelable="changingToken" @connected="tokenAccepted" @cancel="changingToken = false" />
   <template v-else>
+  <!-- Идёт синхронизация: тонкая полоса сверху на всю ширину, ничего не перекрывает и не сдвигает. -->
+  <div v-if="syncStatus?.running" class="progress" aria-hidden="true"><span></span></div>
   <!-- Брокер не принял токен: данные из базы показываются как обычно, сверху — полоса. -->
   <div v-if="syncStatus?.result === 'unauthorized'" class="banner" role="alert">
     <span>
@@ -76,9 +114,8 @@ function refresh() {
     </div>
 
     <div class="cell control">
-      <span class="as-of">
-        <span class="label">Данные на</span>
-        <span class="date">{{ day(asOf) }}</span>
+      <span class="as-of" :title="syncStatus?.syncedAt ? `Последнее обновление ${dateTime(syncStatus.syncedAt)}` : undefined">
+        <span class="date" aria-live="polite">{{ updated }}</span>
         <span v-if="syncStatus?.result === 'offline'" class="offline muted" title="Брокер недоступен: показаны данные из базы">нет связи</span>
       </span>
       <button
@@ -88,6 +125,7 @@ function refresh() {
         :aria-label="syncStatus?.running ? 'Данные обновляются' : 'Обновить данные'"
         :title="syncStatus?.running ? 'Данные обновляются' : 'Обновить данные'"
         :aria-busy="syncStatus?.running"
+        :disabled="syncStatus?.running"
         @click="refresh"
       >
         <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
@@ -186,9 +224,40 @@ function refresh() {
   font-family: var(--cond);
   font-size: 15px;
   font-weight: 600;
+  white-space: nowrap;
 }
 .offline {
   font-size: 12px;
+}
+.icon:disabled {
+  opacity: .5;
+  cursor: default;
+}
+.progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 100;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+}
+.progress span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 30%;
+  background: var(--fg);
+  animation: progress 1.2s ease-in-out infinite;
+}
+@keyframes progress {
+  from {
+    left: -30%;
+  }
+  to {
+    left: 100%;
+  }
 }
 .icon.spin svg {
   animation: spin 1s linear infinite;
