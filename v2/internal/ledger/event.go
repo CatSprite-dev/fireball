@@ -25,6 +25,11 @@ const (
 	KindVariationMargin OperationKind = "variation_margin" // начисление и списание вариационной маржи
 	KindExpiration      OperationKind = "expiration"       // экспирация фьючерса или опциона
 	KindExchange        OperationKind = "exchange"         // вторая нога обмена валюты
+	// KindOvernight — овернайт: размещение, возврат с доходом, доход, комиссия. Знак суммы как пришёл.
+	// Всегда на уровне счёта, не на позиции бумаги, даже если инструмент заполнен. За полный цикл
+	// (размещение и возврат с доходом) сумма равна доходу. Если размещение двигает деньги, стоимость
+	// на конец дня занижена до утреннего возврата (дёргаются график и TWR этого дня), итог за цикл верный.
+	KindOvernight OperationKind = "overnight"
 )
 
 type InstrumentKind string

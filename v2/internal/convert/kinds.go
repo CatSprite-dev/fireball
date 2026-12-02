@@ -73,6 +73,12 @@ var operationKinds = map[string]ledger.OperationKind{
 	"OPERATION_TYPE_FUNDING":               ledger.KindVariationMargin, // фандинг вечного фьючерса, как вармаржа
 	"OPERATION_TYPE_OPTION_EXPIRATION":     ledger.KindExpiration,
 	"OPERATION_TYPE_FUTURE_EXPIRATION":     ledger.KindExpiration,
+
+	// овернайт
+	"OPERATION_TYPE_OVERNIGHT":      ledger.KindOvernight,
+	"OPERATION_TYPE_OVER_INCOME":    ledger.KindOvernight,
+	"OPERATION_TYPE_OVER_COM":       ledger.KindOvernight,
+	"OPERATION_TYPE_OVER_PLACEMENT": ledger.KindOvernight,
 }
 
 var instrumentKinds = map[string]ledger.InstrumentKind{

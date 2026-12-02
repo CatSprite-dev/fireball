@@ -337,6 +337,11 @@ export interface PositionTable {
     "accountLevel": string;
 
     /**
+     * овернайт за период; пусто, если до копеек 0
+     */
+    "overnight": string;
+
+    /**
      * рубли у брокера минус наши — в стоимости, в любом периоде
      */
     "unexplained": string;

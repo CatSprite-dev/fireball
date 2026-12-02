@@ -78,9 +78,9 @@ func run(logger *slog.Logger) error {
 // у брокера минус пополнения и выводы). Разница должна быть 0, кроме известных расхождений.
 func checkAccounts(p *load.Portfolio) error {
 	events, cur := p.Events, p.Currencies
-	var sumRealized, sumPaper, sumPayout, sumClearing, sumAccount, sumBroker decimal.Decimal
-	fmt.Printf("%-28s %12s %12s %12s %10s %10s %12s %12s %8s\n",
-		"счёт", "зафикс.", "бумажная", "выплаты", "клиринг", "счёт", "итого", "брокер", "разница")
+	var sumRealized, sumPaper, sumPayout, sumClearing, sumAccount, sumOvernight, sumBroker decimal.Decimal
+	fmt.Printf("%-28s %12s %12s %12s %10s %10s %10s %12s %12s %8s\n",
+		"счёт", "зафикс.", "бумажная", "выплаты", "клиринг", "счёт", "овернайт", "итого", "брокер", "разница")
 
 	for _, d := range p.Accounts {
 		evs := ledger.Filter(events, []string{d.Account.ID})
@@ -104,7 +104,7 @@ func checkAccounts(p *load.Portfolio) error {
 			}
 		}
 
-		var trade, realized, paper, payout, clearing, account decimal.Decimal
+		var trade, realized, paper, payout, clearing, account, overnight decimal.Decimal
 		for key, f := range book {
 			trade = trade.Add(value[key]).Add(f.Bought).Add(f.Sold).Add(f.Fees)
 			realized = realized.Add(f.Realized).Add(f.Fees)
@@ -124,6 +124,9 @@ func checkAccounts(p *load.Portfolio) error {
 			noPaper := e.InstrumentUID == "" && e.AssetUID == ""
 			if noPaper && (e.OperationKind == ledger.KindFee || e.OperationKind == ledger.KindTax) {
 				account = account.Add(e.BaseAmount.Amount)
+			}
+			if e.OperationKind == ledger.KindOvernight {
+				overnight = overnight.Add(e.BaseAmount.Amount)
 			}
 		}
 
@@ -149,11 +152,11 @@ func checkAccounts(p *load.Portfolio) error {
 			fmt.Printf("  зафикс. + бумажная = %s, а сделки = %s\n", realized.Add(paper), trade)
 		}
 		sumRealized, sumPaper, sumPayout = sumRealized.Add(realized), sumPaper.Add(paper), sumPayout.Add(payout)
-		sumClearing, sumAccount = sumClearing.Add(clearing), sumAccount.Add(account)
+		sumClearing, sumAccount, sumOvernight = sumClearing.Add(clearing), sumAccount.Add(account), sumOvernight.Add(overnight)
 		sumBroker = sumBroker.Add(broker)
-		printSplit(d.Account.Name, realized, paper, payout, clearing, account, broker)
+		printSplit(d.Account.Name, realized, paper, payout, clearing, account, overnight, broker)
 	}
-	printSplit("ИТОГО", sumRealized, sumPaper, sumPayout, sumClearing, sumAccount, sumBroker)
+	printSplit("ИТОГО", sumRealized, sumPaper, sumPayout, sumClearing, sumAccount, sumOvernight, sumBroker)
 	return nil
 }
 
@@ -169,9 +172,9 @@ func bookKey(uid string, keys map[string]string, cur convert.Currencies) (string
 	return uid, true
 }
 
-func printSplit(name string, realized, paper, payout, clearing, account, broker decimal.Decimal) {
-	total := realized.Add(paper).Add(payout).Add(clearing).Add(account)
-	fmt.Printf("%-28s %12s %12s %12s %10s %10s %12s %12s %8s\n", name,
+func printSplit(name string, realized, paper, payout, clearing, account, overnight, broker decimal.Decimal) {
+	total := realized.Add(paper).Add(payout).Add(clearing).Add(account).Add(overnight)
+	fmt.Printf("%-28s %12s %12s %12s %10s %10s %10s %12s %12s %8s\n", name,
 		realized.StringFixed(2), paper.StringFixed(2), payout.StringFixed(2), clearing.StringFixed(2), account.StringFixed(2),
-		total.StringFixed(2), broker.StringFixed(2), total.Sub(broker).StringFixed(2))
+		overnight.StringFixed(2), total.StringFixed(2), broker.StringFixed(2), total.Sub(broker).StringFixed(2))
 }

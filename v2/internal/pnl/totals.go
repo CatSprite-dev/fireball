@@ -3,7 +3,7 @@ package pnl
 import "github.com/shopspring/decimal"
 
 // Totals — итоги периода для показа. Value поправлена на расхождение с брокером и совпадает с ним.
-// Прибыль — всегда Paper + Realized + Income + AccountLevel + Unexplained: за всё время расхождение
+// Прибыль — всегда Paper + Realized + Income + AccountLevel + Overnight + Unexplained: за всё время расхождение
 // входит в прибыль целиком, в другом периоде стоимость на начало тоже поправлена, и Unexplained = 0.
 type Totals struct {
 	Value          decimal.Decimal // стоимость позиций сегодня + расхождение
@@ -13,12 +13,13 @@ type Totals struct {
 	Realized       decimal.Decimal // Σ Realized позиций
 	Income         decimal.Decimal // Σ Income позиций
 	AccountLevel   decimal.Decimal
+	Overnight      decimal.Decimal
 	Unexplained    decimal.Decimal // расхождение в прибыли: за всё время — всё, иначе 0
 }
 
 // Totals — итоги периода; allTime — период «за всё время».
 func (p Period) Totals(allTime bool) Totals {
-	t := Totals{Start: p.Start, AccountLevel: p.AccountLevel}
+	t := Totals{Start: p.Start, AccountLevel: p.AccountLevel, Overnight: p.Overnight}
 	for _, pos := range p.Positions {
 		t.PositionsValue = t.PositionsValue.Add(pos.Value)
 		t.Paper = t.Paper.Add(pos.Paper)
