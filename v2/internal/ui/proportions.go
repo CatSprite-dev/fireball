@@ -15,7 +15,6 @@ import (
 	"github.com/CatSprite-dev/fireball/v2/internal/load"
 	"github.com/CatSprite-dev/fireball/v2/internal/pnl"
 	"github.com/CatSprite-dev/fireball/v2/internal/rebalance"
-	"github.com/CatSprite-dev/fireball/v2/internal/snapshot"
 )
 
 // ProportionRow — строка плана Пропорций. Деньги и проценты — строкой.
@@ -76,7 +75,7 @@ func (s *PortfolioService) Proportions(ctx context.Context, accountID string, am
 }
 
 // proportions — план по целям счёта: стоимость позиций сегодня — как в таблице бумаг (pnl.For),
-// цена лота — lotPrice (цели) и outsideLotPrice (позиции вне целей), доли целей — проценты / 100.
+// цена лота — из load (Data.TargetLotPrice, Data.SellLot), доли целей — проценты / 100.
 // deposit — новые деньги на счёт (своя сумма), с ними счёт после плана больше; свободные деньги
 // уже в стоимости счёта. Сдача остаётся деньгами на счёте, продажи стоимость счёта не меняют.
 func proportions(d *load.Data, base, accountID string, cash, deposit decimal.Decimal, allowSells bool) (Proportions, error) {
@@ -105,14 +104,14 @@ func proportions(d *load.Data, base, accountID string, cash, deposit decimal.Dec
 				return Proportions{}, fmt.Errorf("target %s weight: %w", t.Key, err)
 			}
 		}
-		price, date, ok := lotPrice(d, t, e)
+		price, ok := d.TargetLotPrice(t)
 		if ok {
-			row.LotPrice, row.PriceDate = price.StringFixed(2), date.Format(time.DateOnly)
+			row.LotPrice, row.PriceDate = price.Value.StringFixed(2), price.Date.Format(time.DateOnly)
 		} else {
 			row.NoPrice, priced = true, false
 		}
 		weights = weights.Add(weight)
-		in.Targets = append(in.Targets, rebalance.Target{Key: t.Key, Weight: weight.Div(hundred), Value: values[t.Key], LotPrice: price})
+		in.Targets = append(in.Targets, rebalance.Target{Key: t.Key, Weight: weight.Div(hundred), Value: values[t.Key], LotPrice: price.Value})
 		result.Rows = append(result.Rows, row)
 	}
 	result.Total = weights.String()
@@ -174,18 +173,18 @@ func outsidePositions(d *load.Data, base string, targets []load.Target, position
 			excluded = append(excluded, ticker)
 			continue
 		}
-		entry, okEntry := sellable(d.Exchange, pos.Key)
-		price, date, okPrice := outsideLotPrice(d, pos, entry)
-		if !okEntry || !okPrice || pos.Quantity.IsNegative() {
+		sell, ok := d.SellLot(pos.Key)
+		if !ok || pos.Quantity.IsNegative() {
 			excluded = append(excluded, ticker)
 			continue
 		}
+		entry := sell.Entry
 		row := ProportionRow{Key: pos.Key, UID: entry.UID, Ticker: entry.Ticker, Name: entry.Name, Color: entry.Color,
-			Currency: strings.ToUpper(entry.Currency), Target: "0", LotPrice: price.StringFixed(2), PriceDate: date.Format(time.DateOnly)}
+			Currency: strings.ToUpper(entry.Currency), Target: "0", LotPrice: sell.Price.Value.StringFixed(2), PriceDate: sell.Price.Date.Format(time.DateOnly)}
 		if entry.Logo != "" {
 			row.Logo = "/logos/" + entry.Logo
 		}
-		result = append(result, outside{row: row, value: pos.Value, lotPrice: price})
+		result = append(result, outside{row: row, value: pos.Value, lotPrice: sell.Price.Value})
 	}
 	slices.SortFunc(result, func(a, b outside) int {
 		return cmp.Or(b.value.Cmp(a.value), cmp.Compare(a.row.Ticker, b.row.Ticker))
@@ -194,73 +193,10 @@ func outsidePositions(d *load.Data, base string, targets []load.Target, position
 	return result, excluded
 }
 
-// sellable — инструмент бумаги key, который брокер даёт продать: рублёвый, если есть (выручка — рубли).
-func sellable(entries []load.ExchangeEntry, key string) (load.ExchangeEntry, bool) {
-	var found load.ExchangeEntry
-	ok := false
-	for _, e := range entries {
-		if e.Key != key || !e.SellAvailable || e.Lot <= 0 {
-			continue
-		}
-		if !ok || strings.EqualFold(e.Currency, "rub") && !strings.EqualFold(found.Currency, "rub") {
-			found, ok = e, true
-		}
-	}
-	return found, ok
-}
-
-// outsideLotPrice — цена лота позиции вне целей в рублях: та же цена, что в стоимости позиции
-// (ряд цен книги на сегодня; у облигации — % от номинала + НКД, как snapshot), × лот инструмента.
-func outsideLotPrice(d *load.Data, pos pnl.Position, entry load.ExchangeEntry) (decimal.Decimal, time.Time, bool) {
-	point, ok := d.Market.Prices[pos.Key].At(d.Today)
-	if !ok {
-		return decimal.Zero, time.Time{}, false
-	}
-	unit := point.Value
-	if pos.Kind == ledger.InstrumentBond {
-		price, nkd, ok := snapshot.BondPrice(point, d.Market.Bonds[pos.Key], d.Today)
-		if !ok {
-			return decimal.Zero, time.Time{}, false
-		}
-		unit = price.Value.Add(nkd)
-	}
-	if !unit.IsPositive() {
-		return decimal.Zero, time.Time{}, false
-	}
-	return unit.Mul(decimal.NewFromInt(int64(entry.Lot))), point.Date, true
-}
-
 // percent — value от total в процентах строкой; при пустом total — 0.
 func percent(value, total decimal.Decimal) string {
 	if total.IsZero() {
 		return decimal.Zero.StringFixed(2)
 	}
 	return value.Div(total).Mul(decimal.NewFromInt(100)).StringFixed(2)
-}
-
-// lotPrice — цена одного лота инструмента цели в рублях и день цены: последняя свеча × лот,
-// из валюты торгов в рубли по последнему курсу. Облигация: % × номинал / 100 + НКД; для бумаги
-// из книги номинал и НКД — как считает snapshot, для новой — из справочника биржи, в валюте номинала.
-// false — цены нет: свечей нет, инструмента нет в справочнике или нет курса валюты.
-func lotPrice(d *load.Data, t load.Target, e described) (decimal.Decimal, time.Time, bool) {
-	last, ok := d.TargetPrices[t.UID]
-	if !ok || !e.Found || e.Entry.Lot <= 0 || !last.Value.IsPositive() {
-		return decimal.Zero, time.Time{}, false
-	}
-	lot := decimal.NewFromInt(int64(e.Entry.Lot))
-	unit, currency := last.Value, e.Entry.Currency
-	if e.Entry.Kind == load.ExchangeBond {
-		if bond, ok := d.Market.Bonds[t.Key]; ok {
-			if price, nkd, ok := snapshot.BondPrice(last, bond, d.Today); ok {
-				return price.Value.Add(nkd).Mul(lot), last.Date, true
-			}
-		}
-		unit = last.Value.Mul(e.Entry.Nominal).Div(decimal.NewFromInt(100)).Add(e.Entry.Aci)
-		currency = e.Entry.NominalCurrency
-	}
-	rate, err := d.Portfolio.Rates.Rate(strings.ToUpper(currency), d.Today)
-	if err != nil {
-		return decimal.Zero, time.Time{}, false
-	}
-	return unit.Mul(rate).Mul(lot), last.Date, true
 }

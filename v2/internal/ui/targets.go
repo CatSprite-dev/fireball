@@ -110,8 +110,6 @@ func (s *PortfolioService) Targets(ctx context.Context, accountID string) ([]Tar
 
 // described — как показывать инструмент цели.
 type described struct {
-	Entry    load.ExchangeEntry
-	Found    bool // инструмент есть в справочнике биржи
 	Ticker   string
 	Name     string
 	Logo     string // адрес "/logos/…" или пусто
@@ -126,7 +124,7 @@ func describe(d *load.Data, t load.Target) described {
 	i := slices.IndexFunc(d.Exchange, func(e load.ExchangeEntry) bool { return e.UID == t.UID })
 	if i >= 0 {
 		e := d.Exchange[i]
-		r := described{Entry: e, Found: true, Ticker: e.Ticker, Name: e.Name, Color: e.Color, Currency: strings.ToUpper(e.Currency), Kind: e.Kind}
+		r := described{Ticker: e.Ticker, Name: e.Name, Color: e.Color, Currency: strings.ToUpper(e.Currency), Kind: e.Kind}
 		if e.Logo != "" {
 			r.Logo = "/logos/" + e.Logo
 		}

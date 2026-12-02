@@ -89,7 +89,8 @@ func TestProportions(t *testing.T) {
 	}
 }
 
-func TestLotPrices(t *testing.T) {
+// Сумма целей 95 %: плана нет, а цены, доли и валюта строк есть. Акция в юанях — валюта CNY.
+func TestProportionsNotPlanned(t *testing.T) {
 	d := proportionsData(
 		load.Target{Key: "cny", UID: "cny-uid", Weight: "25"},
 		load.Target{Key: "ofz-new", UID: "ofz-new-uid", Weight: "25"},
@@ -100,23 +101,11 @@ func TestLotPrices(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// сумма целей 95 %: плана нет, цены и доли сейчас есть.
 	if got.Planned || got.Total != "95" || got.Invested != "" || got.Rows[0].Amount != "" {
 		t.Errorf("итоги %+v", got)
 	}
-	prices := []string{
-		"4600.00", // акция в юанях: 40 × лот 10 × курс 11.5
-		"962.34",  // новая облигация: 95 % × 1000 / 100 + НКД 12.34 из справочника
-		"1058.00", // облигация за рубли с номиналом в юанях: (90 % × 100 / 100 + НКД 2) × 11.5
-		"1017.00", // облигация из книги: как snapshot, номинал 1000 и НКД 7 по данным книги, не справочника
-	}
-	for i, want := range prices {
-		if r := got.Rows[i]; r.LotPrice != want || r.NoPrice || r.PriceDate != "2026-11-27" {
-			t.Errorf("%s: цена лота %q на %s, want %s", r.Ticker, r.LotPrice, r.PriceDate, want)
-		}
-	}
-	if got.Rows[0].Currency != "CNY" {
-		t.Errorf("валюта = %q, want CNY", got.Rows[0].Currency)
+	if got.Rows[0].Currency != "CNY" || got.Rows[0].NoPrice {
+		t.Errorf("акция в юанях: %+v", got.Rows[0])
 	}
 }
 
@@ -313,41 +302,5 @@ func TestProportionsExcluded(t *testing.T) {
 	got, _ = proportions(d, "RUB", "acc", decimal.NewFromInt(3000), decimal.NewFromInt(3000), false)
 	if len(got.Excluded) != 0 {
 		t.Errorf("без продаж: не участвуют %v", got.Excluded)
-	}
-}
-
-// Облигация с номиналом в юанях (ОФЗ 33 CNY): цена лота из портфеля — по номиналу и НКД книги,
-// которые load уже перевёл в рубли, — совпадает с ценой той же бумаги вне портфеля
-// (номинал и НКД из справочника в юанях × курс). 96,87 %, номинал 10 000, НКД 333,70, курс 12,3135.
-func TestLotPriceForeignNominalBond(t *testing.T) {
-	d := proportionsData(load.Target{Key: "ofz-cny", UID: "ofz-cny-uid", Weight: "100"})
-	today := d.Today
-	rate := decimal.RequireFromString("12.3135")
-	d.Portfolio.Rates = fx.New("RUB", map[string]series.Series{"CNY": {{Date: today, Value: rate}}})
-	for i, e := range d.Exchange {
-		if e.UID == "ofz-cny-uid" {
-			d.Exchange[i].Nominal, d.Exchange[i].Aci = decimal.NewFromInt(10000), decimal.RequireFromString("333.70")
-		}
-	}
-	d.TargetPrices["ofz-cny-uid"] = series.Point{Date: today, Value: decimal.RequireFromString("96.87")}
-
-	price := func() string {
-		t.Helper()
-		e := describe(d, d.Targets["acc"][0])
-		p, _, ok := lotPrice(d, d.Targets["acc"][0], e)
-		if !ok {
-			t.Fatal("нет цены")
-		}
-		return p.StringFixed(2)
-	}
-	outside := price()
-	// та же бумага в портфеле: номинал и НКД по дням в рублях, как их отдаёт load.assemble.
-	d.Market.Bonds["ofz-cny"] = snapshot.Bond{
-		Nominal: series.Series{{Date: today, Value: decimal.NewFromInt(10000).Mul(rate)}},
-		NKD:     series.Series{{Date: today, Value: decimal.RequireFromString("333.70").Mul(rate)}},
-	}
-	inside := price()
-	if outside != "123389.89" || inside != outside {
-		t.Errorf("вне портфеля %s, в портфеле %s; want обе 123389.89", outside, inside)
 	}
 }
