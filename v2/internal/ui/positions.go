@@ -81,18 +81,17 @@ func positionTable(d *load.Data, base string, from time.Time, accountIDs []strin
 	if err != nil {
 		return PositionTable{}, err
 	}
-	t := sum(p.Positions)
+	t := p.Totals(allTime)
 
-	result := PositionTable{AccountLevel: p.AccountLevel.StringFixed(2), Unexplained: p.Unexplained.StringFixed(2)}
-	profitParts := []decimal.Decimal{t.Paper, t.Realized, t.Income, p.AccountLevel}
+	result := PositionTable{AccountLevel: t.AccountLevel.StringFixed(2), Unexplained: p.Unexplained.StringFixed(2)}
 	if allTime {
-		result.UnexplainedProfit = p.Unexplained.StringFixed(2)
-		profitParts = append(profitParts, p.Unexplained)
+		result.UnexplainedProfit = t.Unexplained.StringFixed(2)
 	}
-	result.TotalValue, result.TotalProfit = t.Value.Add(p.Unexplained).StringFixed(2), sumRounded(profitParts...).StringFixed(2)
+	result.TotalValue = t.Value.StringFixed(2)
+	result.TotalProfit = sumRounded(t.Paper, t.Realized, t.Income, t.AccountLevel, t.Unexplained).StringFixed(2)
 	result.TotalPaper, result.TotalRealized, result.TotalIncome = t.Paper.StringFixed(2), t.Realized.StringFixed(2), t.Income.StringFixed(2)
 
-	groups := make(map[string][]pnl.Position)
+	groups := make(map[string]pnl.Position)
 	closedProfit := decimal.Zero
 	for _, pos := range p.Positions {
 		if pos.Quantity.IsZero() {
@@ -121,14 +120,16 @@ func positionTable(d *load.Data, base string, from time.Time, accountIDs []strin
 		if row.Kind == "" {
 			row.Kind = string(ledger.InstrumentOther)
 		}
-		if !t.Value.IsZero() {
-			row.Share = pos.Value.Div(t.Value).Mul(decimal.NewFromInt(100)).StringFixed(2)
+		if !t.PositionsValue.IsZero() {
+			row.Share = pos.Value.Div(t.PositionsValue).Mul(decimal.NewFromInt(100)).StringFixed(2)
 		}
 		result.Positions = append(result.Positions, row)
-		groups[row.Kind] = append(groups[row.Kind], pos)
+		g := groups[row.Kind]
+		g.Value, g.Paper = g.Value.Add(pos.Value), g.Paper.Add(pos.Paper)
+		g.Realized, g.Income = g.Realized.Add(pos.Realized), g.Income.Add(pos.Income)
+		groups[row.Kind] = g
 	}
-	for kind, positions := range groups {
-		g := sum(positions)
+	for kind, g := range groups {
 		result.Groups = append(result.Groups, GroupTotal{
 			Kind:     kind,
 			Value:    g.Value.StringFixed(2),

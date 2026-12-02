@@ -61,13 +61,9 @@ func valueChart(d *load.Data, base string, from time.Time, accountIDs []string, 
 	if err != nil {
 		return ValueChart{}, err
 	}
-	start := p.Start
-	if !allTime {
-		start = start.Add(p.Unexplained)
-	}
 	return ValueChart{
 		Points:    moneyPoints(values, from),
-		Start:     start.StringFixed(2),
+		Start:     p.Totals(allTime).Start.StringFixed(2),
 		StartDate: from.AddDate(0, 0, -1).Format(time.DateOnly),
 	}, nil
 }

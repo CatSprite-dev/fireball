@@ -88,7 +88,7 @@ func proportions(d *load.Data, base, accountID string, cash, deposit decimal.Dec
 	for _, pos := range p.Positions {
 		values[pos.Key] = pos.Value
 	}
-	account := sum(p.Positions).Value.Add(p.Unexplained)
+	account := p.Totals(false).Value
 
 	hundred := decimal.NewFromInt(100)
 	targets := d.Targets[accountID]

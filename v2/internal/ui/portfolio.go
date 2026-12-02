@@ -54,17 +54,12 @@ func overview(d *load.Data, base string, from time.Time, accountIDs []string, al
 	if err != nil {
 		return Overview{}, err
 	}
-	t := sum(p.Positions)
-
-	parts := []decimal.Decimal{t.Paper, t.Realized, t.Income, p.AccountLevel}
-	if allTime {
-		parts = append(parts, p.Unexplained)
-	}
+	t := p.Totals(allTime)
 	return Overview{
-		Value:    t.Value.Add(p.Unexplained).StringFixed(2),
+		Value:    t.Value.StringFixed(2),
 		AsOf:     d.Today.Format(time.DateOnly),
 		Invested: p.Invested.StringFixed(2),
-		Profit:   sumRounded(parts...).StringFixed(2),
+		Profit:   sumRounded(t.Paper, t.Realized, t.Income, t.AccountLevel, t.Unexplained).StringFixed(2),
 		Realized: t.Realized.StringFixed(2),
 		Paper:    t.Paper.StringFixed(2),
 		Income:   t.Income.StringFixed(2),
@@ -102,18 +97,6 @@ func input(d *load.Data, base string) pnl.Input {
 		BrokerCash: d.BrokerCash,
 		Base:       base,
 	}
-}
-
-// sum — суммы позиций: стоимость и части прибыли.
-func sum(positions []pnl.Position) pnl.Position {
-	var t pnl.Position
-	for _, p := range positions {
-		t.Value = t.Value.Add(p.Value)
-		t.Paper = t.Paper.Add(p.Paper)
-		t.Realized = t.Realized.Add(p.Realized)
-		t.Income = t.Income.Add(p.Income)
-	}
-	return t
 }
 
 // sumRounded — сумма частей, каждая округлена до копеек. Так прибыль в окне равна сумме частей,
