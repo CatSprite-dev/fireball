@@ -312,3 +312,38 @@ func TestToEventsSplitsByContracts(t *testing.T) {
 		})
 	}
 }
+
+// Вармаржа, начисленная с 00:00 по 00:30 МСК, — результат прошлого торгового дня (окно начисления
+// 23:50–00:30, цена фиксируется в 19:00): дата — вчера, 23:59:59 МСК. Остальное — по своему времени.
+// Времена — с Брокерского счёта: +5 130 в 00:00 02.06.2026 и ночная комиссия в 00:42.
+func TestToEventVarMarginDay(t *testing.T) {
+	msk := time.FixedZone("MSK", 3*60*60)
+	at := func(day, h, m, sec int) time.Time { return time.Date(2026, time.June, day, h, m, sec, 0, msk) }
+	yesterday := at(1, 23, 59, 59)
+	tests := []struct {
+		name string
+		typ  string
+		date time.Time
+		want time.Time
+	}{
+		{"вармаржа в 00:00:05", "OPERATION_TYPE_ACCRUING_VARMARGIN", at(2, 0, 0, 5), yesterday},
+		{"списание вармаржи в 00:30:00", "OPERATION_TYPE_WRITING_OFF_VARMARGIN", at(2, 0, 30, 0), yesterday},
+		{"вармаржа в 00:30:01", "OPERATION_TYPE_ACCRUING_VARMARGIN", at(2, 0, 30, 1), at(2, 0, 30, 1)},
+		{"вармаржа в 23:59", "OPERATION_TYPE_ACCRUING_VARMARGIN", at(1, 23, 59, 48), at(1, 23, 59, 48)},
+		{"вармаржа днём в 19:05 (до 2026 года)", "OPERATION_TYPE_ACCRUING_VARMARGIN", at(2, 19, 5, 0), at(2, 19, 5, 0)},
+		{"комиссия в 00:10", "OPERATION_TYPE_MARGIN_FEE", at(2, 0, 10, 0), at(2, 0, 10, 0)},
+		{"экспирация в 00:10", "OPERATION_TYPE_OPTION_EXPIRATION", at(2, 0, 10, 0), at(2, 0, 10, 0)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			op := tinvest.Operation{State: stateExecuted, Type: tt.typ, ID: "1", Date: tt.date.UTC(), Payment: rubValue("5130")}
+			got, err := ToEvent("acc", op)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !got.Date.Equal(tt.want) || got.Date.Location() != time.UTC {
+				t.Errorf("date = %s, want %s", got.Date.In(msk), tt.want)
+			}
+		})
+	}
+}

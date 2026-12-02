@@ -3,6 +3,7 @@ package convert
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/CatSprite-dev/fireball/v2/internal/ledger"
 	"github.com/CatSprite-dev/fireball/v2/internal/money"
@@ -48,7 +49,7 @@ func ToEvent(accountID string, op tinvest.Operation) (ledger.Event, error) {
 		AccountID:       accountID,
 		OperationID:     op.ID,
 		ParentID:        op.ParentOperationID,
-		Date:            op.Date.UTC(),
+		Date:            eventDate(operationKind, op.Date),
 		OperationKind:   operationKind,
 		InstrumentUID:   op.InstrumentUID,
 		AssetUID:        op.AssetUID,
@@ -66,6 +67,28 @@ func ToEvent(accountID string, op tinvest.Operation) (ledger.Event, error) {
 	}
 
 	return event, nil
+}
+
+// moscow — московское время: по нему брокер начисляет вариационную маржу.
+var moscow = time.FixedZone("MSK", 3*60*60)
+
+// varMarginLate — сколько после полуночи МСК вариационная маржа ещё относится к прошлому дню.
+const varMarginLate = 30 * time.Minute
+
+// eventDate — дата события. Цена для вариационной маржи фиксируется каждый будний день в 19:00 МСК,
+// а начисляет её брокер с 23:50 до 00:30 МСК. Запись с 00:00 по 00:30 включительно — результат
+// предыдущего торгового дня: её дата — предыдущий день, 23:59:59 МСК, иначе она попала бы в следующий
+// день и, на границе, в следующий период. Остальные операции, и экспирация тоже, — по своей дате.
+func eventDate(kind ledger.OperationKind, date time.Time) time.Time {
+	if kind != ledger.KindVariationMargin {
+		return date.UTC()
+	}
+	t := date.In(moscow)
+	midnight := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, moscow)
+	if t.Sub(midnight) > varMarginLate {
+		return date.UTC()
+	}
+	return midnight.Add(-time.Second).UTC()
 }
 
 // ToEvents переводит операции одного счёта, пропуская неисполненные.
