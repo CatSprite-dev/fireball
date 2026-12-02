@@ -3,6 +3,7 @@ package convert
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/CatSprite-dev/fireball/v2/internal/ledger"
@@ -14,7 +15,17 @@ import (
 var (
 	ErrSkipped              = errors.New("convert: operation skipped")
 	ErrUnknownOperationType = errors.New("convert: unknown operation type")
+	ErrDeliveryInstrument   = errors.New("convert: delivery without underlying asset")
 )
+
+// deliveryTypes — поставка по фьючерсу. По ответу поддержки брокера это сделка с базовым активом
+// («Исполнение фьючерсного контракта», Т+1), но operations.proto не говорит, какой инструмент в ней
+// указан. Если фьючерс или ничего — ошибка: как сделка с фьючерсом она обнулила бы сумму, и деньги
+// за акции молча пропали бы из книги.
+var deliveryTypes = map[string]bool{
+	"OPERATION_TYPE_DELIVERY_BUY":  true,
+	"OPERATION_TYPE_DELIVERY_SELL": true,
+}
 
 const stateExecuted = "OPERATION_STATE_EXECUTED"
 
@@ -29,6 +40,10 @@ func ToEvent(accountID string, op tinvest.Operation) (ledger.Event, error) {
 		return ledger.Event{}, fmt.Errorf("operation %s: %w: %s", op.ID, ErrUnknownOperationType, op.Type)
 	}
 	instrumentKind := toInstrumentKind(op.InstrumentKind)
+	if deliveryTypes[op.Type] && (instrumentKind == "" || instrumentKind == ledger.InstrumentFutures ||
+		op.InstrumentType == "" || strings.EqualFold(op.InstrumentType, "futures")) {
+		return ledger.Event{}, fmt.Errorf("operation %s: %w: kind %q, type %q", op.ID, ErrDeliveryInstrument, op.InstrumentKind, op.InstrumentType)
+	}
 
 	amount, err := ToMoney(op.Payment)
 	if err != nil {

@@ -22,6 +22,9 @@ var operationKinds = map[string]ledger.OperationKind{
 	"OPERATION_TYPE_SELL":        ledger.KindSell,
 	"OPERATION_TYPE_SELL_CARD":   ledger.KindSell,
 	"OPERATION_TYPE_SELL_MARGIN": ledger.KindSell,
+	// поставка по фьючерсу: сделка с базовым активом по расчётной цене (см. deliveryTypes)
+	"OPERATION_TYPE_DELIVERY_BUY":  ledger.KindBuy,
+	"OPERATION_TYPE_DELIVERY_SELL": ledger.KindSell,
 
 	// доходы по бумагам
 	"OPERATION_TYPE_DIVIDEND":            ledger.KindDividend,
