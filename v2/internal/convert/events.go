@@ -16,6 +16,7 @@ var (
 	ErrSkipped              = errors.New("convert: operation skipped")
 	ErrUnknownOperationType = errors.New("convert: unknown operation type")
 	ErrDeliveryInstrument   = errors.New("convert: delivery without underlying asset")
+	ErrNoInstrument         = errors.New("convert: operation without instrument")
 )
 
 // deliveryTypes — поставка по фьючерсу. По ответу поддержки брокера это сделка с базовым активом
@@ -26,6 +27,11 @@ var deliveryTypes = map[string]bool{
 	"OPERATION_TYPE_DELIVERY_BUY":  true,
 	"OPERATION_TYPE_DELIVERY_SELL": true,
 }
+
+const (
+	typeDividendTransfer = "OPERATION_TYPE_DIVIDEND_TRANSFER"
+	typeFunding          = "OPERATION_TYPE_FUNDING"
+)
 
 const stateExecuted = "OPERATION_STATE_EXECUTED"
 
@@ -43,6 +49,12 @@ func ToEvent(accountID string, op tinvest.Operation) (ledger.Event, error) {
 	if deliveryTypes[op.Type] && (instrumentKind == "" || instrumentKind == ledger.InstrumentFutures ||
 		op.InstrumentType == "" || strings.EqualFold(op.InstrumentType, "futures")) {
 		return ledger.Event{}, fmt.Errorf("operation %s: %w: kind %q, type %q", op.ID, ErrDeliveryInstrument, op.InstrumentKind, op.InstrumentType)
+	}
+	// Передача дивиденда без бумаги и фандинг без контракта не легли бы ни на одну позицию:
+	// деньги ушли бы, а прибыль по позициям этого не увидела бы.
+	if op.Type == typeDividendTransfer && op.AssetUID == "" ||
+		op.Type == typeFunding && op.InstrumentUID == "" && len(op.ChildOperations) == 0 {
+		return ledger.Event{}, fmt.Errorf("operation %s: %w: type %s", op.ID, ErrNoInstrument, op.Type)
 	}
 
 	amount, err := ToMoney(op.Payment)
@@ -94,7 +106,8 @@ const clearingLate = 30 * time.Minute
 // и экспирацию расчётных опционов брокер отражает в клиринговую сессию с 23:50 до 00:30 МСК — так
 // в документе о вармарже и в ответе поддержки. Запись с 00:00 по 00:30 включительно — результат
 // предыдущего торгового дня: её дата — предыдущий день, 23:59:59 МСК, иначе она попала бы в следующий
-// день и, на границе, в следующий период. Остальные операции — по своей дате.
+// день и, на границе, в следующий период. Фандинг учитывается как вармаржа, правило то же.
+// Остальные операции — по своей дате.
 func eventDate(kind ledger.OperationKind, date time.Time) time.Time {
 	if kind != ledger.KindVariationMargin && kind != ledger.KindExpiration {
 		return date.UTC()

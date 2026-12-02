@@ -29,6 +29,7 @@ var operationKinds = map[string]ledger.OperationKind{
 	// доходы по бумагам
 	"OPERATION_TYPE_DIVIDEND":            ledger.KindDividend,
 	"OPERATION_TYPE_DIV_EXT":             ledger.KindDividend,
+	"OPERATION_TYPE_DIVIDEND_TRANSFER":   ledger.KindDividend, // передача дивидендного дохода, знак как пришёл
 	"OPERATION_TYPE_COUPON":              ledger.KindCoupon,
 	"OPERATION_TYPE_BOND_REPAYMENT_FULL": ledger.KindRedemption,
 	"OPERATION_TYPE_BOND_REPAYMENT":      ledger.KindAmortization,
@@ -69,6 +70,7 @@ var operationKinds = map[string]ledger.OperationKind{
 	// срочный рынок
 	"OPERATION_TYPE_ACCRUING_VARMARGIN":    ledger.KindVariationMargin,
 	"OPERATION_TYPE_WRITING_OFF_VARMARGIN": ledger.KindVariationMargin,
+	"OPERATION_TYPE_FUNDING":               ledger.KindVariationMargin, // фандинг вечного фьючерса, как вармаржа
 	"OPERATION_TYPE_OPTION_EXPIRATION":     ledger.KindExpiration,
 	"OPERATION_TYPE_FUTURE_EXPIRATION":     ledger.KindExpiration,
 }
