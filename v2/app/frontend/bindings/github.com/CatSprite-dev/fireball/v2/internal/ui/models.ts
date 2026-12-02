@@ -342,6 +342,11 @@ export interface PositionTable {
     "overnight": string;
 
     /**
+     * «Операции по счёту» за период; пусто, если до копеек 0
+     */
+    "other": string;
+
+    /**
      * рубли у брокера минус наши — в стоимости, в любом периоде
      */
     "unexplained": string;

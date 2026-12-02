@@ -218,6 +218,11 @@ function shareWidth(s: string): string {
             <td class="num muted">{{ signedRub(table.overnight) }}</td>
             <td></td>
           </tr>
+          <tr v-if="table.other" class="dashed">
+            <td colspan="7">Прочие операции по счёту</td>
+            <td class="num muted">{{ signedRub(table.other) }}</td>
+            <td></td>
+          </tr>
           <tr class="dashed">
             <td colspan="2">
               Необъяснённое расхождение <HelpMark :text="unexplainedHelp" />

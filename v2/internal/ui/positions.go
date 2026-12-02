@@ -37,6 +37,7 @@ type PositionTable struct {
 	Groups       []GroupTotal `json:"groups"`       // итоги по группам, вместе с закрытыми позициями
 	AccountLevel string       `json:"accountLevel"` // комиссии и налоги без бумаги за период
 	Overnight    string       `json:"overnight"`    // овернайт за период; пусто, если до копеек 0
+	Other        string       `json:"other"`        // «Операции по счёту» за период; пусто, если до копеек 0
 	Unexplained  string       `json:"unexplained"`  // рубли у брокера минус наши — в стоимости, в любом периоде
 	// UnexplainedProfit — то же расхождение в прибыли: только за всё время, иначе пусто.
 	UnexplainedProfit string `json:"unexplainedProfit"`
@@ -84,14 +85,12 @@ func positionTable(d *load.Data, base string, from time.Time, accountIDs []strin
 	t := p.Totals(allTime)
 
 	result := PositionTable{AccountLevel: t.AccountLevel.StringFixed(2), Unexplained: p.Unexplained.StringFixed(2)}
-	if !t.Overnight.Round(2).IsZero() {
-		result.Overnight = t.Overnight.StringFixed(2)
-	}
+	result.Overnight, result.Other = nonZero(t.Overnight), nonZero(t.Other)
 	if allTime {
 		result.UnexplainedProfit = t.Unexplained.StringFixed(2)
 	}
 	result.TotalValue = t.Value.StringFixed(2)
-	result.TotalProfit = sumRounded(t.Paper, t.Realized, t.Income, t.AccountLevel, t.Overnight, t.Unexplained).StringFixed(2)
+	result.TotalProfit = sumRounded(t.Paper, t.Realized, t.Income, t.AccountLevel, t.Overnight, t.Other, t.Unexplained).StringFixed(2)
 	result.TotalPaper, result.TotalRealized, result.TotalIncome = t.Paper.StringFixed(2), t.Realized.StringFixed(2), t.Income.StringFixed(2)
 
 	groups := make(map[string]pnl.Position)
@@ -143,4 +142,12 @@ func positionTable(d *load.Data, base string, from time.Time, accountIDs []strin
 		result.ClosedProfit = closedProfit.StringFixed(2)
 	}
 	return result, nil
+}
+
+// nonZero — сумма строкой; пусто, если до копеек 0: строку с такой суммой окно не рисует.
+func nonZero(d decimal.Decimal) string {
+	if d.Round(2).IsZero() {
+		return ""
+	}
+	return d.StringFixed(2)
 }

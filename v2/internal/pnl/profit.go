@@ -31,11 +31,12 @@ func (p Position) Profit() decimal.Decimal {
 }
 
 // Period — прибыль выбранных счетов за период. Рубли — позиция с ключом Base.
-// Тождество: Σ Profit() позиций + AccountLevel + Overnight = стоимость сегодня − стоимость накануне периода − Invested.
+// Тождество: Σ Profit() позиций + AccountLevel + Overnight + Other = стоимость сегодня − стоимость накануне периода − Invested.
 type Period struct {
 	Positions    []Position      // по возрастанию ключа
 	AccountLevel decimal.Decimal // комиссии и налоги без бумаги за период
 	Overnight    decimal.Decimal // овернайт за период: размещения, возвраты, доход и комиссии
+	Other        decimal.Decimal // «Операции по счёту» (OPERATION_TYPE_OTHER) за период
 	Invested     decimal.Decimal // пополнения минус выводы за период
 	Unexplained  decimal.Decimal // деньги у брокера минус наши сегодня (см. Unexplained)
 	Start        decimal.Decimal // стоимость накануне периода, без поправки на расхождение
@@ -105,20 +106,22 @@ func For(in Input, accountIDs []string, from, today time.Time) (Period, error) {
 				period.Invested = period.Invested.Add(e.BaseAmount.Amount)
 			case e.OperationKind == ledger.KindOvernight:
 				period.Overnight = period.Overnight.Add(e.BaseAmount.Amount)
+			case e.OperationKind == ledger.KindOther:
+				period.Other = period.Other.Add(e.BaseAmount.Amount)
 			case isAccountLevel(e):
 				period.AccountLevel = period.AccountLevel.Add(e.BaseAmount.Amount)
 			}
 		}
 	}
 
-	profit := period.AccountLevel.Add(period.Overnight)
+	profit := period.AccountLevel.Add(period.Overnight).Add(period.Other)
 	for _, pos := range byKey {
 		period.Positions = append(period.Positions, *pos)
 		profit = profit.Add(pos.Profit())
 	}
 	slices.SortFunc(period.Positions, func(a, b Position) int { return strings.Compare(a.Key, b.Key) })
 	if change := endValue.Sub(startValue).Sub(period.Invested); !profit.Equal(change) {
-		return Period{}, fmt.Errorf("profit %s — %s: positions, account level and overnight %s, value change minus invested %s",
+		return Period{}, fmt.Errorf("profit %s — %s: positions, account level, overnight and other %s, value change minus invested %s",
 			from.Format(time.DateOnly), today.Format(time.DateOnly), profit.StringFixed(2), change.StringFixed(2))
 	}
 	period.Unexplained = Unexplained(in, accountIDs, today)

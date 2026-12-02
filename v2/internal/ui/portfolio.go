@@ -61,7 +61,7 @@ func overview(d *load.Data, base string, from time.Time, accountIDs []string, al
 		Value:    t.Value.StringFixed(2),
 		AsOf:     d.Today.Format(time.DateOnly),
 		Invested: p.Invested.StringFixed(2),
-		Profit:   sumRounded(t.Paper, t.Realized, t.Income, t.AccountLevel, t.Overnight, t.Unexplained).StringFixed(2),
+		Profit:   sumRounded(t.Paper, t.Realized, t.Income, t.AccountLevel, t.Overnight, t.Other, t.Unexplained).StringFixed(2),
 		Realized: t.Realized.StringFixed(2),
 		Paper:    t.Paper.StringFixed(2),
 		Income:   t.Income.StringFixed(2),

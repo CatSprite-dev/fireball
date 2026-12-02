@@ -30,7 +30,15 @@ const (
 	// (размещение и возврат с доходом) сумма равна доходу. Если размещение двигает деньги, стоимость
 	// на конец дня занижена до утреннего возврата (дёргаются график и TWR этого дня), итог за цикл верный.
 	KindOvernight OperationKind = "overnight"
+	// KindOther — «Операция по счёту» (OPERATION_TYPE_OTHER): что внутри, брокер не описывает.
+	// Знак суммы как пришёл, всегда на уровне счёта, как овернайт.
+	KindOther OperationKind = "other"
 )
+
+// accountOnly — событие всегда на уровне счёта: на позицию бумаги не ложится, даже если инструмент заполнен.
+func accountOnly(kind OperationKind) bool {
+	return kind == KindOvernight || kind == KindOther
+}
 
 type InstrumentKind string
 

@@ -53,7 +53,7 @@ func ByInstrument(events []Event, currencyByAsset map[string]string) map[string]
 
 	for _, e := range byDate(events) {
 		addCurrencyMirror(result, e)
-		if e.OperationKind == KindOvernight {
+		if accountOnly(e.OperationKind) {
 			continue
 		}
 		uid := pageKey(e, currencyByAsset)
@@ -166,7 +166,7 @@ func addCurrencyMirror(pages map[string]*Flows, e Event) {
 func PageKeys(events []Event, currencyCodeByAssetUID map[string]string) (pageKeyByInstrumentUID map[string]string) {
 	pageKeyByInstrumentUID = make(map[string]string)
 	for _, e := range events {
-		if e.InstrumentUID != "" && e.OperationKind != KindOvernight {
+		if e.InstrumentUID != "" && !accountOnly(e.OperationKind) {
 			pageKeyByInstrumentUID[e.InstrumentUID] = pageKey(e, currencyCodeByAssetUID)
 		}
 	}

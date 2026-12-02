@@ -79,6 +79,8 @@ var operationKinds = map[string]ledger.OperationKind{
 	"OPERATION_TYPE_OVER_INCOME":    ledger.KindOvernight,
 	"OPERATION_TYPE_OVER_COM":       ledger.KindOvernight,
 	"OPERATION_TYPE_OVER_PLACEMENT": ledger.KindOvernight,
+
+	"OPERATION_TYPE_OTHER": ledger.KindOther, // «Операция по счёту»
 }
 
 var instrumentKinds = map[string]ledger.InstrumentKind{
