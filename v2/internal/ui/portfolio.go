@@ -1,9 +1,12 @@
-// Package ui — сервисы и типы для окна: берёт текущие данные, считает период, зовёт pnl и metrics
-// и переводит результат в строки. Ядро про него не знает.
+// Package ui — сервисы и типы для окна. Держит текущие load.Data и обновляет их в фоне
+// (Sync или Resync, потом Read), подключает брокера по токену. Считает период, зовёт pnl и metrics,
+// ищет бумаги в справочнике биржи, хранит цели Пропорций и строит план через rebalance.
+// Результат отдаёт строками. Ядро про ui не знает.
 package ui
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -11,7 +14,6 @@ import (
 	"github.com/CatSprite-dev/fireball/v2/internal/ledger"
 	"github.com/CatSprite-dev/fireball/v2/internal/load"
 	"github.com/CatSprite-dev/fireball/v2/internal/pnl"
-	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
 )
 
 // Overview — сводка портфеля для окна: стоимость на сегодня, остальное — за период. Деньги — строкой, чтобы не терять копейки во float.
@@ -81,7 +83,7 @@ func toAccounts(accounts []load.Account) []Account {
 		result = append(result, Account{
 			ID:     a.Account.ID,
 			Name:   a.Account.Name,
-			Closed: a.Account.Status == string(tinvest.AccountStatusClosed),
+			Closed: a.Closed,
 		})
 	}
 	return result
@@ -107,4 +109,31 @@ func sumRounded(parts ...decimal.Decimal) decimal.Decimal {
 		sum = sum.Add(p.Round(2))
 	}
 	return sum
+}
+
+// percent — доля value от total в процентах строкой; при пустом total — 0.
+func percent(value, total decimal.Decimal) string {
+	if total.IsZero() {
+		return decimal.Zero.StringFixed(2)
+	}
+	return value.Div(total).Mul(decimal.NewFromInt(100)).StringFixed(2)
+}
+
+// logoURL — адрес логотипа name для окна; пусто — логотипа нет.
+func logoURL(name string) string {
+	if name == "" {
+		return ""
+	}
+	return "/logos/" + name
+}
+
+// parseNumber — число, как его ввели в окне: пробелы по краям и между разрядами убираются,
+// запятая — десятичная точка. text — число после этих правил; пусто — ничего не ввели.
+func parseNumber(s string) (value decimal.Decimal, text string, err error) {
+	text = strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(s), " ", ""), ",", ".")
+	if text == "" {
+		return decimal.Zero, "", nil
+	}
+	value, err = decimal.NewFromString(text)
+	return value, text, err
 }

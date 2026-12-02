@@ -63,12 +63,12 @@ func (s *PortfolioService) begin(resync bool) bool {
 
 // refresh — обновление в этой горутине: если другое уже идёт, ничего не делает (а again, если поднят,
 // подхватит то обновление по окончании).
-func (s *PortfolioService) refresh(ctx context.Context, resync bool) {
+func (s *PortfolioService) refresh(ctx context.Context) {
 	if !s.syncing.CompareAndSwap(false, true) {
 		return
 	}
 	s.statusChanged()
-	s.run(ctx, resync)
+	s.run(ctx, false)
 }
 
 // run — занятое обновление: синхронизация (при resync — полная перекачка) и новые данные. Если
@@ -96,7 +96,7 @@ func (s *PortfolioService) run(ctx context.Context, resync bool) {
 	s.statusChanged()
 	// again мог подняться между проверкой и освобождением: тогда обновление ещё одно.
 	if s.again.Load() {
-		s.refresh(ctx, false)
+		s.refresh(ctx)
 	}
 }
 
@@ -130,7 +130,7 @@ func classify(err error) syncResult {
 	switch {
 	case err == nil:
 		return syncResult{Result: SyncOK}
-	case isUnauthorized(err):
+	case load.IsUnauthorized(err):
 		return syncResult{Result: SyncUnauthorized}
 	case load.IsNetworkError(err):
 		return syncResult{Result: SyncOffline}

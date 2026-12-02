@@ -11,9 +11,7 @@ import (
 // Дни, где движения взаимно погасились, в ряды не входят.
 func SecurityFlows(events []Event) (trades, income series.Series) {
 	for _, e := range byDate(events) {
-		switch e.InstrumentKind {
-		case InstrumentShare, InstrumentBond, InstrumentETF:
-		default:
+		if !IsSecurity(e.InstrumentKind) {
 			continue
 		}
 

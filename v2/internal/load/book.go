@@ -59,14 +59,15 @@ func (l *Loader) readBook(ctx context.Context) (*book, error) {
 		if ops[acc.ID], err = l.readOperations(ctx, acc.ID); err != nil {
 			return nil, err
 		}
+		closed := acc.Status == string(tinvest.AccountStatusClosed)
 		var portfolio *tinvest.Portfolio
-		if acc.Status != string(tinvest.AccountStatusClosed) {
+		if !closed {
 			portfolio = portfolios[acc.ID]
 			if portfolio == nil {
 				return nil, fmt.Errorf("account %s: no portfolio in store", acc.ID)
 			}
 		}
-		data = append(data, Account{Account: acc, Portfolio: portfolio})
+		data = append(data, Account{Account: acc, Closed: closed, Portfolio: portfolio})
 	}
 
 	events, err := buildEvents(data, ops)
@@ -125,20 +126,6 @@ func buildEvents(data []Account, ops map[string][]tinvest.Operation) ([]ledger.E
 	selected := ledger.Filter(all, accountIDs)
 	ledger.SortByDate(selected)
 	return selected, nil
-}
-
-// firstDay — день первой операции; нулевое время, если операций нет.
-func (b *book) firstDay() time.Time {
-	var first time.Time
-	for _, e := range b.events {
-		if first.IsZero() || e.Date.Before(first) {
-			first = e.Date
-		}
-	}
-	if first.IsZero() {
-		return first
-	}
-	return series.Day(first)
 }
 
 // candleUIDs — чьи свечи нужны расчёту: все инструменты бумаг из позиций, биржевые инструменты

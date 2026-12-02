@@ -84,7 +84,7 @@ func TestPositionTable(t *testing.T) {
 	want := Position{
 		Key: "a", Ticker: "AAA", Name: "Акция А", Logo: "/logos/RU0009024277.png", Color: "#e31d24", Kind: "share",
 		Quantity: "15", Closed: false, Value: "2100.00", Share: "12.02",
-		Invested: "1800.00", Paper: "100.00", Realized: "150.00", Income: "35.00", Profit: "285.00", ProfitPct: "",
+		Invested: "1800.00", Paper: "100.00", Realized: "150.00", Income: "35.00", Profit: "285.00",
 	}
 	if rows["a"] != want {
 		t.Errorf("a:\n got  %+v\n want %+v", rows["a"], want)

@@ -90,7 +90,7 @@ func checkAccounts(p *load.Portfolio) error {
 		value := make(map[string]decimal.Decimal)
 		qty := make(map[string]decimal.Decimal)
 		if d.Portfolio != nil {
-			holdings, err := convert.ToHoldings(d.Account.ID, d.Portfolio)
+			holdings, err := toHoldings(d.Portfolio)
 			if err != nil {
 				return fmt.Errorf("holdings %s: %w", d.Account.Name, err)
 			}

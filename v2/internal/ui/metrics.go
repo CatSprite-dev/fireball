@@ -101,33 +101,24 @@ func periodStart(period string, today time.Time, events []ledger.Event) (time.Ti
 	case "5y":
 		return today.AddDate(-5, 0, 0), nil
 	case "all":
-		first := today
-		for _, e := range events {
-			if day := series.Day(e.Date); day.Before(first) {
-				first = day
-			}
+		if first := ledger.FirstDay(events); !first.IsZero() && first.Before(today) {
+			return first, nil
 		}
-		return first, nil
+		return today, nil
 	}
 	return time.Time{}, fmt.Errorf("unknown period %q", period)
 }
 
-// growthPercent — последняя точка ряда роста в процентах: 1.155 → 15.5.
-func growthPercent(growth series.Series) decimal.Decimal {
-	return growth[len(growth)-1].Value.Sub(decimal.NewFromInt(1)).Mul(decimal.NewFromInt(100))
+// growthPercent — рост в процентах: (рост − 1) × 100, 1.155 → 15.5.
+func growthPercent(growth decimal.Decimal) decimal.Decimal {
+	return growth.Sub(decimal.NewFromInt(1)).Mul(decimal.NewFromInt(100))
 }
 
 // activeFrom — с какого дня у счетов есть что считать: начало периода from или первая операция events,
 // если она позже. Пустые дни до первой операции не растягивают годовой рост: счёт, открытый
 // 2 года назад, в периоде «5 лет» — годовые по 2 годам, а не по 5.
 func activeFrom(events []ledger.Event, from time.Time) time.Time {
-	first := time.Time{}
-	for _, e := range events {
-		if d := series.Day(e.Date); first.IsZero() || d.Before(first) {
-			first = d
-		}
-	}
-	if first.After(from) {
+	if first := ledger.FirstDay(events); first.After(from) {
 		return first
 	}
 	return from

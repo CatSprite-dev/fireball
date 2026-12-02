@@ -13,22 +13,21 @@ import (
 
 // Position — строка таблицы бумаг. Деньги и проценты — строкой.
 type Position struct {
-	Key       string `json:"key"`       // ключ позиции из книги
-	Ticker    string `json:"ticker"`    // тикер из каталога; нет в каталоге — ключ
-	Name      string `json:"name"`      // имя из каталога
-	Logo      string `json:"logo"`      // адрес картинки логотипа "/logos/…"; пусто — логотипа нет
-	Color     string `json:"color"`     // фирменный цвет "#e31d24"; пусто — нет
-	Kind      string `json:"kind"`      // группа: etf, bond, share, futures, option, currency, other
-	Quantity  string `json:"quantity"`  // количество на сегодня
-	Closed    bool   `json:"closed"`    // количество 0
-	Value     string `json:"value"`     // стоимость сегодня
-	Share     string `json:"share"`     // доля от стоимости всех выбранных счетов, %
-	Invested  string `json:"invested"`  // стоимость остатка на сегодня (по средней цене)
-	Paper     string `json:"paper"`     // изменение бумажной прибыли за период
-	Realized  string `json:"realized"`  // зафиксировано за период: сделки, комиссии, клиринг
-	Income    string `json:"income"`    // выплаты за период за вычетом налогов на них
-	Profit    string `json:"profit"`    // бумажная + зафиксировано + выплаты за период
-	ProfitPct string `json:"profitPct"` // пока пусто
+	Key      string `json:"key"`      // ключ позиции из книги
+	Ticker   string `json:"ticker"`   // тикер из каталога; нет в каталоге — ключ
+	Name     string `json:"name"`     // имя из каталога
+	Logo     string `json:"logo"`     // адрес картинки логотипа "/logos/…"; пусто — логотипа нет
+	Color    string `json:"color"`    // фирменный цвет "#e31d24"; пусто — нет
+	Kind     string `json:"kind"`     // группа: etf, bond, share, futures, option, currency, other
+	Quantity string `json:"quantity"` // количество на сегодня
+	Closed   bool   `json:"closed"`   // количество 0
+	Value    string `json:"value"`    // стоимость сегодня
+	Share    string `json:"share"`    // доля от стоимости всех выбранных счетов, %
+	Invested string `json:"invested"` // стоимость остатка на сегодня (по средней цене)
+	Paper    string `json:"paper"`    // изменение бумажной прибыли за период
+	Realized string `json:"realized"` // зафиксировано за период: сделки, комиссии, клиринг
+	Income   string `json:"income"`   // выплаты за период за вычетом налогов на них
+	Profit   string `json:"profit"`   // бумажная + зафиксировано + выплаты за период
 }
 
 // PositionTable — таблица бумаг: позиции, рубли отдельной строкой, то, что на уровне счёта, и итоги.
@@ -98,30 +97,27 @@ func positionTable(d *load.Data, base string, from time.Time, accountIDs []strin
 			closedProfit = closedProfit.Add(pos.Profit())
 		}
 		row := Position{
-			Key:       pos.Key,
-			Ticker:    pos.Key,
-			Kind:      string(pos.Kind),
-			Quantity:  pos.Quantity.String(),
-			Closed:    pos.Quantity.IsZero(),
-			Value:     pos.Value.StringFixed(2),
-			Invested:  pos.Cost.StringFixed(2),
-			Paper:     pos.Paper.StringFixed(2),
-			Realized:  pos.Realized.StringFixed(2),
-			Income:    pos.Income.StringFixed(2),
-			Profit:    sumRounded(pos.Paper, pos.Realized, pos.Income).StringFixed(2),
-			ProfitPct: "",
+			Key:      pos.Key,
+			Ticker:   pos.Key,
+			Kind:     string(pos.Kind),
+			Quantity: pos.Quantity.String(),
+			Closed:   pos.Quantity.IsZero(),
+			Value:    pos.Value.StringFixed(2),
+			Invested: pos.Cost.StringFixed(2),
+			Paper:    pos.Paper.StringFixed(2),
+			Realized: pos.Realized.StringFixed(2),
+			Income:   pos.Income.StringFixed(2),
+			Profit:   sumRounded(pos.Paper, pos.Realized, pos.Income).StringFixed(2),
 		}
 		if c, ok := d.Catalog[pos.Key]; ok {
 			row.Ticker, row.Name, row.Color = c.Ticker, c.Name, c.Color
-			if c.Logo != "" {
-				row.Logo = "/logos/" + c.Logo
-			}
+			row.Logo = logoURL(c.Logo)
 		}
 		if row.Kind == "" {
 			row.Kind = string(ledger.InstrumentOther)
 		}
 		if !t.PositionsValue.IsZero() {
-			row.Share = pos.Value.Div(t.PositionsValue).Mul(decimal.NewFromInt(100)).StringFixed(2)
+			row.Share = percent(pos.Value, t.PositionsValue)
 		}
 		result.Positions = append(result.Positions, row)
 		g := groups[row.Kind]

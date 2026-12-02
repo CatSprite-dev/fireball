@@ -88,7 +88,7 @@ func TestServiceRefresh(t *testing.T) {
 		t.Fatalf("до refresh: err = %v, want ErrNotReady", err)
 	}
 
-	s.refresh(ctx, false)
+	s.refresh(ctx)
 	if !s.Ready() {
 		t.Fatal("после refresh: Ready = false")
 	}
@@ -98,14 +98,14 @@ func TestServiceRefresh(t *testing.T) {
 
 	// брокер недоступен: снимок всё равно собирается из базы.
 	src.syncErr, src.accounts = errors.New("network down"), []string{"a", "b"}
-	s.refresh(ctx, false)
+	s.refresh(ctx)
 	if got := ids(); len(got) != 2 || updates != 2 || src.syncs != 2 {
 		t.Fatalf("Sync с ошибкой: счета %v, событий %d, синхронизаций %d", got, updates, src.syncs)
 	}
 
 	// снимок не собрался: остаётся старый, окну не о чем сообщать.
 	src.readErr, src.accounts = errors.New("db locked"), []string{"c"}
-	s.refresh(ctx, false)
+	s.refresh(ctx)
 	if got := ids(); len(got) != 2 || got[1] != "b" || updates != 2 {
 		t.Fatalf("Read с ошибкой: счета %v, событий %d", got, updates)
 	}

@@ -5,14 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"sync"
 	"sync/atomic"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/CatSprite-dev/fireball/v2/internal/load"
-	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
 )
 
 // ErrNotReady — данных ещё нет. Окно до первых данных методы данных не вызывает (см. Ready),
@@ -97,7 +95,7 @@ func (s *PortfolioService) start(ctx context.Context) {
 		s.logger.Warn("read before sync failed", "error", err)
 	}
 	if s.source.Connected() {
-		s.refresh(ctx, false)
+		s.refresh(ctx)
 	}
 }
 
@@ -117,7 +115,7 @@ func (s *PortfolioService) SetToken(ctx context.Context, token string) error {
 
 	// Если обновление уже идёт (со старым токеном), это не запустится, а после него — ещё одно, с новым.
 	s.again.Store(true)
-	go s.refresh(s.background(), false)
+	go s.refresh(s.background())
 	return nil
 }
 
@@ -129,15 +127,9 @@ func (s *PortfolioService) background() context.Context {
 	return context.Background()
 }
 
-// isUnauthorized — брокер не принял токен (HTTP 401 или 403).
-func isUnauthorized(err error) bool {
-	var apiErr *tinvest.APIError
-	return errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden)
-}
-
 // connectError — ошибка подключения текстом для окна.
 func connectError(err error) error {
-	if isUnauthorized(err) {
+	if load.IsUnauthorized(err) {
 		return errors.New("Токен не подошёл")
 	}
 	if load.IsNetworkError(err) {

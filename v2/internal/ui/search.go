@@ -86,9 +86,7 @@ func search(entries []load.ExchangeEntry, mine map[string]bool, query string) []
 	for _, h := range hits[:min(len(hits), searchLimit)] {
 		e := h.entry
 		f := Found{Key: e.Key, UID: e.UID, Currency: strings.ToUpper(e.Currency), Ticker: e.Ticker, Name: e.Name, Kind: e.Kind, Color: e.Color, Mine: mine[e.Key], ForQual: e.ForQual}
-		if e.Logo != "" {
-			f.Logo = "/logos/" + e.Logo
-		}
+		f.Logo = logoURL(e.Logo)
 		result = append(result, f)
 	}
 	return result

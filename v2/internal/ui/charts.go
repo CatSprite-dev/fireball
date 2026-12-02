@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/shopspring/decimal"
-
 	"github.com/CatSprite-dev/fireball/v2/internal/ledger"
 	"github.com/CatSprite-dev/fireball/v2/internal/load"
 	"github.com/CatSprite-dev/fireball/v2/internal/metrics"
@@ -111,8 +109,7 @@ func comparison(d *load.Data, index series.Series, base string, accountIDs []str
 
 	var securityRows []snapshot.Row
 	for _, r := range rows {
-		switch r.Kind {
-		case ledger.InstrumentShare, ledger.InstrumentBond, ledger.InstrumentETF:
+		if ledger.IsSecurity(r.Kind) {
 			securityRows = append(securityRows, r)
 		}
 	}
@@ -133,7 +130,7 @@ func comparison(d *load.Data, index series.Series, base string, accountIDs []str
 		From:           from.Format(time.DateOnly),
 		TWR:            percentPoints(growth),
 		Index:          percentPoints(indexGrowth),
-		VsIndex:        growthPercent(growth).Sub(growthPercent(indexGrowth)).StringFixed(2),
+		VsIndex:        growthPercent(growth[len(growth)-1].Value).Sub(growthPercent(indexGrowth[len(indexGrowth)-1].Value)).StringFixed(2),
 		ShadowTrades:   toShadow(securities, shadowTrades, cmpFrom),
 		ShadowDeposits: toShadow(values, shadowDeposits, cmpFrom),
 	}
@@ -160,7 +157,7 @@ func percentPoints(growth series.Series) []Point {
 	for _, pt := range growth {
 		result = append(result, Point{
 			Date:  pt.Date.Format(time.DateOnly),
-			Value: pt.Value.Sub(decimal.NewFromInt(1)).Mul(decimal.NewFromInt(100)).StringFixed(2),
+			Value: growthPercent(pt.Value).StringFixed(2),
 		})
 	}
 	return result

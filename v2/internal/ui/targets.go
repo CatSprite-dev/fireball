@@ -66,9 +66,8 @@ func checkTargets(targets []TargetInput) ([]load.Target, error) {
 		if slices.ContainsFunc(list, func(l load.Target) bool { return l.Key == t.Key }) {
 			return nil, errors.New("Бумага уже есть в целях")
 		}
-		weight := strings.ReplaceAll(strings.TrimSpace(t.Weight), ",", ".")
+		w, weight, err := parseNumber(t.Weight)
 		if weight != "" {
-			w, err := decimal.NewFromString(weight)
 			if err != nil || w.IsNegative() || w.GreaterThan(hundred) {
 				return nil, fmt.Errorf("Доля %q: нужно число от 0 до 100", t.Weight)
 			}
@@ -125,17 +124,13 @@ func describe(d *load.Data, t load.Target) described {
 	if i >= 0 {
 		e := d.Exchange[i]
 		r := described{Ticker: e.Ticker, Name: e.Name, Color: e.Color, Currency: strings.ToUpper(e.Currency), Kind: e.Kind}
-		if e.Logo != "" {
-			r.Logo = "/logos/" + e.Logo
-		}
+		r.Logo = logoURL(e.Logo)
 		return r
 	}
 	r := described{Ticker: t.Key}
 	if c, ok := d.Catalog[t.Key]; ok {
 		r.Ticker, r.Name, r.Color = c.Ticker, c.Name, c.Color
-		if c.Logo != "" {
-			r.Logo = "/logos/" + c.Logo
-		}
+		r.Logo = logoURL(c.Logo)
 	}
 	return r
 }

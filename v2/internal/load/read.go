@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/CatSprite-dev/fireball/v2/internal/ledger"
 	"github.com/CatSprite-dev/fireball/v2/internal/series"
 	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
 )
@@ -20,7 +21,7 @@ func (l *Loader) Read(ctx context.Context) (*Data, error) {
 		return nil, err
 	}
 
-	from := b.firstDay()
+	from := ledger.FirstDay(b.events)
 	if from.IsZero() {
 		from = today
 	}

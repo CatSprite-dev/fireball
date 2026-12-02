@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/CatSprite-dev/fireball/v2/internal/ledger"
 	"github.com/CatSprite-dev/fireball/v2/internal/series"
 	"github.com/CatSprite-dev/fireball/v2/internal/store"
 	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
@@ -55,7 +56,7 @@ func (l *Loader) syncCandles(ctx context.Context) error {
 // инструменты и валюты целей вне книги — с recentStart. Уже скачанные — от synced_to (candleRequests).
 func (b *book) candlePlan(base string, syncedTo map[string]time.Time, now time.Time) []candleRequest {
 	var requests []candleRequest
-	if first := b.firstDay(); !first.IsZero() {
+	if first := ledger.FirstDay(b.events); !first.IsZero() {
 		requests = candleRequests(b.candleUIDs(base), first.AddDate(0, 0, -historyLead), syncedTo)
 	}
 	return append(requests, candleRequests(b.targetCandleUIDs(base), recentStart(now), syncedTo)...)

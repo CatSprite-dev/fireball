@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -148,6 +149,12 @@ func IsNetworkError(err error) bool {
 	}
 	var urlErr *url.Error
 	return errors.As(err, &urlErr)
+}
+
+// IsUnauthorized — брокер не принял токен (HTTP 401 или 403).
+func IsUnauthorized(err error) bool {
+	var apiErr *tinvest.APIError
+	return errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden)
 }
 
 // isNotFound — брокер ответил, что инструмента нет (код T-Invest 50002).

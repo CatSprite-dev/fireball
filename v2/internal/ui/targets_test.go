@@ -87,7 +87,7 @@ func TestSetTargetsDoesNotWaitRefresh(t *testing.T) {
 
 	// большой refresh повис в Sync; цели сохраняются и показываются, не дожидаясь его.
 	refreshed := make(chan struct{})
-	go func() { s.refresh(ctx, false); close(refreshed) }()
+	go func() { s.refresh(ctx); close(refreshed) }()
 	if err := s.SetTargets(ctx, "acc", []TargetInput{{Key: "sber", UID: "sber-uid", Weight: "60"}}); err != nil {
 		t.Fatal(err)
 	}

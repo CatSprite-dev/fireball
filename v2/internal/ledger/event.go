@@ -39,6 +39,15 @@ const (
 	InstrumentOther    InstrumentKind = "other"
 )
 
+// IsSecurity — бумага: акция, облигация или фонд (не валюта и не срочный рынок).
+func IsSecurity(kind InstrumentKind) bool {
+	switch kind {
+	case InstrumentShare, InstrumentBond, InstrumentETF:
+		return true
+	}
+	return false
+}
+
 // Event — одна операция брокера
 type Event struct {
 	AccountID       string

@@ -64,12 +64,11 @@ func (s *PortfolioService) Proportions(ctx context.Context, accountID string, am
 		return Proportions{}, errors.New("Нет такого счёта")
 	}
 	cash, deposit := d.BrokerCash[accountID], decimal.Zero
-	if a := strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(amount), " ", ""), ",", "."); a != "" {
-		deposit, err = decimal.NewFromString(a)
-		if err != nil || deposit.IsNegative() {
+	if value, text, err := parseNumber(amount); text != "" {
+		if err != nil || value.IsNegative() {
 			return Proportions{}, fmt.Errorf("Сумма %q: нужно число не меньше 0", amount)
 		}
-		cash = deposit
+		cash, deposit = value, value
 	}
 	return proportions(d, s.base, accountID, cash, deposit, allowSells)
 }
@@ -167,9 +166,7 @@ func outsidePositions(d *load.Data, base string, targets []load.Target, position
 		if c, ok := d.Catalog[pos.Key]; ok && c.Ticker != "" {
 			ticker = c.Ticker
 		}
-		switch pos.Kind {
-		case ledger.InstrumentShare, ledger.InstrumentBond, ledger.InstrumentETF:
-		default:
+		if !ledger.IsSecurity(pos.Kind) {
 			excluded = append(excluded, ticker)
 			continue
 		}
@@ -179,11 +176,8 @@ func outsidePositions(d *load.Data, base string, targets []load.Target, position
 			continue
 		}
 		entry := sell.Entry
-		row := ProportionRow{Key: pos.Key, UID: entry.UID, Ticker: entry.Ticker, Name: entry.Name, Color: entry.Color,
+		row := ProportionRow{Key: pos.Key, UID: entry.UID, Ticker: entry.Ticker, Name: entry.Name, Logo: logoURL(entry.Logo), Color: entry.Color,
 			Currency: strings.ToUpper(entry.Currency), Target: "0", LotPrice: sell.Price.Value.StringFixed(2), PriceDate: sell.Price.Date.Format(time.DateOnly)}
-		if entry.Logo != "" {
-			row.Logo = "/logos/" + entry.Logo
-		}
 		result = append(result, outside{row: row, value: pos.Value, lotPrice: sell.Price.Value})
 	}
 	slices.SortFunc(result, func(a, b outside) int {
@@ -191,12 +185,4 @@ func outsidePositions(d *load.Data, base string, targets []load.Target, position
 	})
 	slices.Sort(excluded)
 	return result, excluded
-}
-
-// percent — value от total в процентах строкой; при пустом total — 0.
-func percent(value, total decimal.Decimal) string {
-	if total.IsZero() {
-		return decimal.Zero.StringFixed(2)
-	}
-	return value.Div(total).Mul(decimal.NewFromInt(100)).StringFixed(2)
 }

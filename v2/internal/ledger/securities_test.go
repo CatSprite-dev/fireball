@@ -104,3 +104,14 @@ func TestSecurityFlows(t *testing.T) {
 		}
 	}
 }
+
+func TestIsSecurity(t *testing.T) {
+	for kind, want := range map[InstrumentKind]bool{
+		InstrumentShare: true, InstrumentBond: true, InstrumentETF: true,
+		InstrumentCurrency: false, InstrumentFutures: false, InstrumentOption: false, InstrumentOther: false, "": false,
+	} {
+		if got := IsSecurity(kind); got != want {
+			t.Errorf("%q: %v, want %v", kind, got, want)
+		}
+	}
+}

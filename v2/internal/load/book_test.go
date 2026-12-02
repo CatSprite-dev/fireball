@@ -1,11 +1,18 @@
 package load
 
 import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/CatSprite-dev/fireball/v2/internal/ledger"
+	"github.com/CatSprite-dev/fireball/v2/internal/store"
+	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
 )
 
 func TestUIDsByKey(t *testing.T) {
@@ -41,5 +48,39 @@ func TestUIDsByKey(t *testing.T) {
 		if !slices.Equal(got[key], w) {
 			t.Errorf("%s: got %v, want %v", key, got[key], w)
 		}
+	}
+}
+
+// Закрытый счёт: Closed и без портфеля; открытый — с портфелем.
+func TestReadBookClosed(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "fireball.db"), logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	account := func(id string, status tinvest.AccountStatus) store.Account {
+		raw, _ := json.Marshal(tinvest.Account{ID: id, Type: "ACCOUNT_TYPE_TINKOFF", Status: string(status)})
+		return store.Account{ID: id, Raw: raw}
+	}
+	if err := st.SaveAccounts(ctx, []store.Account{account("open", tinvest.AccountStatusOpen), account("closed", tinvest.AccountStatusClosed)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SavePortfolios(ctx, []store.Portfolio{{AccountID: "open", Raw: []byte(`{}`)}}); err != nil {
+		t.Fatal(err)
+	}
+
+	b, err := New(st, "RUB", logger).readBook(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range b.accounts {
+		if a.Closed != (a.Account.ID == "closed") || a.Closed != (a.Portfolio == nil) {
+			t.Errorf("%s: closed %v, портфель %v", a.Account.ID, a.Closed, a.Portfolio != nil)
+		}
+	}
+	if len(b.accounts) != 2 {
+		t.Errorf("счетов %d, want 2", len(b.accounts))
 	}
 }

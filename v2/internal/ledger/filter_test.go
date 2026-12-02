@@ -99,3 +99,18 @@ func TestSortByDateStable(t *testing.T) {
 		}
 	}
 }
+
+func TestFirstDay(t *testing.T) {
+	msk := time.FixedZone("MSK", 3*60*60)
+	// 1 марта в 01:00 по Москве — это ещё 28 февраля по UTC, день — 1 марта.
+	events := []Event{
+		{Date: time.Date(2026, time.March, 5, 12, 0, 0, 0, msk)},
+		{Date: time.Date(2026, time.March, 1, 1, 0, 0, 0, msk)},
+	}
+	if got, want := FirstDay(events), time.Date(2026, time.March, 1, 0, 0, 0, 0, time.UTC); !got.Equal(want) {
+		t.Errorf("FirstDay = %s, want %s", got, want)
+	}
+	if got := FirstDay(nil); !got.IsZero() {
+		t.Errorf("без операций: %s, want zero", got)
+	}
+}

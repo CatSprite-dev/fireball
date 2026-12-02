@@ -3,9 +3,11 @@ package load
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -119,6 +121,28 @@ func TestSyncContinuesAfterBrokerError(t *testing.T) {
 	for _, want := range []string{"GetAccounts", "Currencies", "Indicatives"} {
 		if !strings.Contains(called, want) {
 			t.Errorf("не вызван %s; вызовы: %v", want, methods)
+		}
+	}
+}
+
+func TestBrokerErrors(t *testing.T) {
+	tests := []struct {
+		name                  string
+		err                   error
+		unauthorized, network bool
+	}{
+		{"401", fmt.Errorf("sync: %w", &tinvest.APIError{StatusCode: http.StatusUnauthorized}), true, false},
+		{"403", &tinvest.APIError{StatusCode: http.StatusForbidden}, true, false},
+		{"500", &tinvest.APIError{StatusCode: http.StatusInternalServerError}, false, false},
+		{"нет сети", fmt.Errorf("get accounts: %w", &url.Error{Op: "Post", URL: "https://invest", Err: errors.New("no route")}), false, true},
+		{"nil", nil, false, false},
+	}
+	for _, tt := range tests {
+		if got := IsUnauthorized(tt.err); got != tt.unauthorized {
+			t.Errorf("%s: IsUnauthorized = %v", tt.name, got)
+		}
+		if got := IsNetworkError(tt.err); got != tt.network {
+			t.Errorf("%s: IsNetworkError = %v", tt.name, got)
 		}
 	}
 }

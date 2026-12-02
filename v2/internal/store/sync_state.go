@@ -6,6 +6,7 @@ import (
 )
 
 // SyncState — до какого дня "2006-01-02" включительно источник source скачан для ключа key.
+// Исключение — источник sync, ключ last: там время последней удачной синхронизации в RFC 3339.
 type SyncState struct {
 	Source   string
 	Key      string

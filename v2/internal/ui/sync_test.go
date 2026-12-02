@@ -186,7 +186,7 @@ func TestSyncStatusResult(t *testing.T) {
 	for _, c := range checks {
 		src := &gateSource{err: c.err, synced: synced}
 		s, _ := newGateService(src)
-		s.refresh(context.Background(), false)
+		s.refresh(context.Background())
 		got := s.SyncStatus()
 		// данные из базы показываются при любом итоге; время — последней удачной синхронизации.
 		if got.Running || got.Result != c.result || got.Error != c.text || got.SyncedAt != "2026-11-30T09:15:00Z" || !s.Ready() {

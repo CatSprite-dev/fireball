@@ -317,11 +317,6 @@ export interface Position {
      * бумажная + зафиксировано + выплаты за период
      */
     "profit": string;
-
-    /**
-     * пока пусто
-     */
-    "profitPct": string;
 }
 
 /**
