@@ -313,9 +313,9 @@ func TestToEventsSplitsByContracts(t *testing.T) {
 	}
 }
 
-// Вармаржа, начисленная с 00:00 по 00:30 МСК, — результат прошлого торгового дня (окно начисления
-// 23:50–00:30, цена фиксируется в 19:00): дата — вчера, 23:59:59 МСК. Остальное — по своему времени.
-// Времена — с Брокерского счёта: +5 130 в 00:00 02.06.2026 и ночная комиссия в 00:42.
+// Вармаржа и экспирация опционов, отражённые с 00:00 по 00:30 МСК, — результат прошлого торгового дня
+// (клиринговая сессия 23:50–00:30): дата — вчера, 23:59:59 МСК. Остальное — по своему времени.
+// Времена — с Брокерского счёта: +5 130 в 00:00 02.06.2026, ночная комиссия в 00:42, экспирации в 18:50.
 func TestToEventVarMarginDay(t *testing.T) {
 	msk := time.FixedZone("MSK", 3*60*60)
 	at := func(day, h, m, sec int) time.Time { return time.Date(2026, time.June, day, h, m, sec, 0, msk) }
@@ -332,7 +332,8 @@ func TestToEventVarMarginDay(t *testing.T) {
 		{"вармаржа в 23:59", "OPERATION_TYPE_ACCRUING_VARMARGIN", at(1, 23, 59, 48), at(1, 23, 59, 48)},
 		{"вармаржа днём в 19:05 (до 2026 года)", "OPERATION_TYPE_ACCRUING_VARMARGIN", at(2, 19, 5, 0), at(2, 19, 5, 0)},
 		{"комиссия в 00:10", "OPERATION_TYPE_MARGIN_FEE", at(2, 0, 10, 0), at(2, 0, 10, 0)},
-		{"экспирация в 00:10", "OPERATION_TYPE_OPTION_EXPIRATION", at(2, 0, 10, 0), at(2, 0, 10, 0)},
+		{"экспирация в 00:10", "OPERATION_TYPE_OPTION_EXPIRATION", at(2, 0, 10, 0), yesterday},
+		{"экспирация в 18:50", "OPERATION_TYPE_OPTION_EXPIRATION", at(2, 18, 50, 5), at(2, 18, 50, 5)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

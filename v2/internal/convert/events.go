@@ -69,23 +69,24 @@ func ToEvent(accountID string, op tinvest.Operation) (ledger.Event, error) {
 	return event, nil
 }
 
-// moscow — московское время: по нему брокер начисляет вариационную маржу.
+// moscow — московское время: по нему брокер отражает клиринговые операции.
 var moscow = time.FixedZone("MSK", 3*60*60)
 
-// varMarginLate — сколько после полуночи МСК вариационная маржа ещё относится к прошлому дню.
-const varMarginLate = 30 * time.Minute
+// clearingLate — сколько после полуночи МСК клиринговая операция ещё относится к прошлому дню.
+const clearingLate = 30 * time.Minute
 
-// eventDate — дата события. Цена для вариационной маржи фиксируется каждый будний день в 19:00 МСК,
-// а начисляет её брокер с 23:50 до 00:30 МСК. Запись с 00:00 по 00:30 включительно — результат
+// eventDate — дата события. Вариационную маржу (цена для неё фиксируется каждый будний день в 19:00 МСК)
+// и экспирацию расчётных опционов брокер отражает в клиринговую сессию с 23:50 до 00:30 МСК — так
+// в документе о вармарже и в ответе поддержки. Запись с 00:00 по 00:30 включительно — результат
 // предыдущего торгового дня: её дата — предыдущий день, 23:59:59 МСК, иначе она попала бы в следующий
-// день и, на границе, в следующий период. Остальные операции, и экспирация тоже, — по своей дате.
+// день и, на границе, в следующий период. Остальные операции — по своей дате.
 func eventDate(kind ledger.OperationKind, date time.Time) time.Time {
-	if kind != ledger.KindVariationMargin {
+	if kind != ledger.KindVariationMargin && kind != ledger.KindExpiration {
 		return date.UTC()
 	}
 	t := date.In(moscow)
 	midnight := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, moscow)
-	if t.Sub(midnight) > varMarginLate {
+	if t.Sub(midnight) > clearingLate {
 		return date.UTC()
 	}
 	return midnight.Add(-time.Second).UTC()
