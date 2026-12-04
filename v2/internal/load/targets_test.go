@@ -138,7 +138,7 @@ func TestSyncTargets(t *testing.T) {
 	}
 
 	l.UseToken("token")
-	if err := l.SyncTargets(ctx, "acc1"); err != nil {
+	if err := l.SyncTargets(ctx, "acc1", nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -160,10 +160,104 @@ func TestSyncTargets(t *testing.T) {
 
 	// второй раз докачивать нечего.
 	transport.methods, candles = nil, nil
-	if err := l.SyncTargets(ctx, "acc1"); err != nil {
+	if err := l.SyncTargets(ctx, "acc1", nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(transport.methods) != 0 {
 		t.Errorf("второй раз: запросы %v", transport.methods)
 	}
+}
+
+func TestSyncTargetsAdded(t *testing.T) {
+	var mu sync.Mutex
+	var candles []string
+	transport := &fakeTransport{respond: func(r *http.Request) (*http.Response, error) {
+		var req struct {
+			InstrumentID string    `json:"instrumentId"`
+			From         time.Time `json:"from"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode: %v", err)
+		}
+		mu.Lock()
+		candles = append(candles, req.InstrumentID+" "+series.Day(req.From).Format(time.DateOnly))
+		mu.Unlock()
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"candles":[]}`)), Header: http.Header{}}, nil
+	}}
+	saved := http.DefaultTransport
+	http.DefaultTransport = transport
+	t.Cleanup(func() { http.DefaultTransport = saved })
+
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "fireball.db"), logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	today := series.Day(time.Now())
+	date := func(d time.Time) string { return d.Format(time.DateOnly) }
+
+	// "yuan" торгуется в юанях: курс — биржевой инструмент CNYRUB_TOM.
+	cny := tinvest.Currency{UID: "cny-tom", Ticker: "CNYRUB_TOM", ClassCode: "CETS", IsoCurrencyName: "cny", Nominal: tinvest.MoneyValue{Currency: "cny", Units: "1"}}
+	if err := saveInstrumentsOf(ctx, st, kindCurrency, []tinvest.Currency{cny}, func(c tinvest.Currency) string { return c.UID }, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(tinvest.Share{UID: "yuan", AssetUID: "yuan-key", Ticker: "YUAN", Lot: 1, Currency: "cny"})
+	if err := st.ReplaceExchange(ctx, ExchangeShare, []store.ExchangeItem{{UID: "yuan", Raw: raw, FetchedAt: time.Now()}}); err != nil {
+		t.Fatal(err)
+	}
+	// "kept" уже в целях; "month" и "yuan" убрали месяц назад, "today" — сегодня утром, "fresh" не качали никогда.
+	if err := st.SaveTargets(ctx, "acc", []store.Target{{Key: "kept-key", UID: "kept", Weight: "100"}}); err != nil {
+		t.Fatal(err)
+	}
+	month := today.AddDate(0, -1, 0)
+	if err := st.SaveSyncStates(ctx, []store.SyncState{
+		{Source: candlesSource, Key: "kept", SyncedTo: date(today.AddDate(0, 0, -3))},
+		{Source: candlesSource, Key: "month", SyncedTo: date(month)},
+		{Source: candlesSource, Key: "today", SyncedTo: date(today)},
+		{Source: candlesSource, Key: "yuan", SyncedTo: date(month)},
+		{Source: candlesSource, Key: "cny-tom", SyncedTo: date(month)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	l := New(st, "RUB", logger)
+	l.UseToken("token")
+
+	save := func(name string, targets []Target, wantAdded, wantCandles []string) {
+		t.Helper()
+		added, err := l.SaveTargets(ctx, "acc", targets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(added, wantAdded) {
+			t.Errorf("%s: добавлены %v, want %v", name, added, wantAdded)
+		}
+		candles = nil
+		if err := l.SyncTargets(ctx, "acc", added); err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(candles)
+		if strings.Join(candles, ", ") != strings.Join(wantCandles, ", ") {
+			t.Errorf("%s: свечи %v, want %v", name, candles, wantCandles)
+		}
+	}
+	kept := Target{Key: "kept-key", UID: "kept", Weight: "40"}
+	all := []Target{kept, {Key: "fresh-key", UID: "fresh", Weight: "20"},
+		{Key: "month-key", UID: "month", Weight: "20"}, {Key: "today-key", UID: "today", Weight: "10"},
+		{Key: "yuan-key", UID: "yuan", Weight: "10"}}
+	// новая без свечей — за targetHistory дней; вернувшиеся — от synced_to (с днём запаса) по сегодня,
+	// сегодняшняя свеча перекачивается, у юаневой — вместе с курсом CNY; "kept" уже была в целях —
+	// её обновит обычный Sync.
+	save("добавлены", all, []string{"fresh", "month", "today", "yuan"}, []string{
+		"cny-tom " + date(month.AddDate(0, 0, -1)),
+		"fresh " + date(recentStart(today)),
+		"month " + date(month.AddDate(0, 0, -1)),
+		"today " + date(today.AddDate(0, 0, -1)),
+		"yuan " + date(month.AddDate(0, 0, -1)),
+	})
+	// поменялись доли и порядок у бывших целей — запросов нет.
+	all[0].Weight, all[1].Weight = "30", "30"
+	all[2], all[3] = all[3], all[2]
+	save("доли", all, nil, nil)
 }

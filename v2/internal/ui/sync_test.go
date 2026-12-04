@@ -53,7 +53,7 @@ func (f *gateSource) Resync(context.Context) error {
 	return f.resyncErr
 }
 
-func (f *gateSource) SyncTargets(_ context.Context, accountID string) error {
+func (f *gateSource) SyncTargets(_ context.Context, accountID string, _ []string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "targets "+accountID)
@@ -72,9 +72,11 @@ func (f *gateSource) log() string {
 	defer f.mu.Unlock()
 	return strings.Join(f.calls, " ")
 }
-func (f *gateSource) Connect(context.Context, string) error                    { return nil }
-func (f *gateSource) Connected() bool                                          { return true }
-func (f *gateSource) SaveTargets(context.Context, string, []load.Target) error { return nil }
+func (f *gateSource) Connect(context.Context, string) error { return nil }
+func (f *gateSource) Connected() bool                       { return true }
+func (f *gateSource) SaveTargets(context.Context, string, []load.Target) ([]string, error) {
+	return nil, nil
+}
 
 func (f *gateSource) count() int {
 	f.mu.Lock()

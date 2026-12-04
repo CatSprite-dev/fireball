@@ -48,14 +48,14 @@ func (f *slowSource) Read(context.Context) (*load.Data, error) {
 func (f *slowSource) Connect(context.Context, string) error { return nil }
 func (f *slowSource) Connected() bool                       { return true }
 
-func (f *slowSource) SaveTargets(_ context.Context, _ string, targets []load.Target) error {
+func (f *slowSource) SaveTargets(_ context.Context, _ string, targets []load.Target) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.targets = targets
-	return nil
+	return nil, nil
 }
 
-func (f *slowSource) SyncTargets(_ context.Context, accountID string) error {
+func (f *slowSource) SyncTargets(_ context.Context, accountID string, _ []string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.synced = append(f.synced, accountID)

@@ -118,7 +118,7 @@ func (s *PortfolioService) sync(ctx context.Context, resync bool) error {
 		s.logger.Warn("targets sync skipped, accounts with targets not read", "error", err)
 	}
 	for _, accountID := range accounts {
-		if err := s.source.SyncTargets(ctx, accountID); err != nil {
+		if err := s.source.SyncTargets(ctx, accountID, nil); err != nil {
 			s.logger.Warn("targets sync failed, using stored data", "error", err)
 		}
 	}

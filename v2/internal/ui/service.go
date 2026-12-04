@@ -27,7 +27,8 @@ const EventSyncStatus = "sync:status"
 // не прошли; удачной синхронизацию делает err == nil), Read собирает данные из базы,
 // Resync скачивает всё заново во временную базу и подменяет ею рабочую, только если прошли все шаги.
 // Connect проверяет токен и подключает брокера; Connected — подключён ли он.
-// SaveTargets заменяет цели Пропорций счёта; SyncTargets докачивает только то, чего им не хватает;
+// SaveTargets заменяет цели Пропорций счёта и возвращает добавленные инструменты; SyncTargets докачивает
+// только то, чего им не хватает, и свечи добавленных по сегодняшний день;
 // TargetAccounts — счета, у которых в базе есть цели.
 type Source interface {
 	Sync(ctx context.Context) (load.SyncReport, error)
@@ -35,8 +36,8 @@ type Source interface {
 	Read(ctx context.Context) (*load.Data, error)
 	Connect(ctx context.Context, token string) error
 	Connected() bool
-	SaveTargets(ctx context.Context, accountID string, targets []load.Target) error
-	SyncTargets(ctx context.Context, accountID string) error
+	SaveTargets(ctx context.Context, accountID string, targets []load.Target) ([]string, error)
+	SyncTargets(ctx context.Context, accountID string, added []string) error
 	TargetAccounts(ctx context.Context) ([]string, error)
 }
 

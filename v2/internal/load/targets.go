@@ -25,16 +25,33 @@ type Target struct {
 // Пропорциям нужна только последняя цена, история с первой операции не нужна.
 const targetHistory = 10
 
-// SaveTargets заменяет цели счёта accountID целиком, в их порядке.
-func (l *Loader) SaveTargets(ctx context.Context, accountID string, targets []Target) error {
+// SaveTargets заменяет цели счёта accountID целиком, в их порядке. Возвращает добавленные этим сохранением
+// инструменты (uid, которых не было в прежних целях счёта), по возрастанию: их свечи могут быть старыми,
+// SyncTargets докачивает их по сегодняшний день.
+func (l *Loader) SaveTargets(ctx context.Context, accountID string, targets []Target) ([]string, error) {
+	prev, err := l.st.Targets(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read targets: %w", err)
+	}
+	was := make(map[string]bool)
+	for _, row := range prev {
+		if row.AccountID == accountID {
+			was[row.UID] = true
+		}
+	}
 	rows := make([]store.Target, 0, len(targets))
+	var added []string
 	for _, t := range targets {
 		rows = append(rows, store.Target{AccountID: accountID, Key: t.Key, UID: t.UID, Weight: t.Weight})
+		if !was[t.UID] && !slices.Contains(added, t.UID) {
+			added = append(added, t.UID)
+		}
 	}
 	if err := l.st.SaveTargets(ctx, accountID, rows); err != nil {
-		return fmt.Errorf("save targets: %w", err)
+		return nil, fmt.Errorf("save targets: %w", err)
 	}
-	return nil
+	slices.Sort(added)
+	return added, nil
 }
 
 // readTargets — цели по счетам и карточки их инструментов из справочника биржи: uid → бумага.
@@ -88,15 +105,19 @@ func (b *book) targetCurrencies(base string) map[string]bool {
 		if !ok {
 			continue
 		}
-		code := entry.Currency
-		if entry.Kind == ExchangeBond {
-			code = entry.NominalCurrency
-		}
-		if code = strings.ToUpper(code); code != "" && code != base {
+		if code := priceCurrency(entry); code != "" && code != base {
 			result[code] = true
 		}
 	}
 	return result
+}
+
+// priceCurrency — валюта цены инструмента: у облигаций — валюта номинала, у остальных — валюта торгов.
+func priceCurrency(entry ExchangeEntry) string {
+	if entry.Kind == ExchangeBond {
+		return strings.ToUpper(entry.NominalCurrency)
+	}
+	return strings.ToUpper(entry.Currency)
 }
 
 // targetCandleUIDs — инструменты целей и биржевые инструменты валют их цен, которых нет в candleUIDs.
@@ -156,9 +177,11 @@ func (l *Loader) TargetAccounts(ctx context.Context) ([]string, error) {
 }
 
 // SyncTargets докачивает только то, чего не хватает целям счёта accountID: свечи их инструментов
-// и курсы их валют, которые ещё ни разу не качались (за targetHistory дней), и логотипы.
-// Остальные шаги Sync не запускаются: уже скачанное обновит обычный Sync.
-func (l *Loader) SyncTargets(ctx context.Context, accountID string) error {
+// и курсы их валют, которые ещё ни разу не качались (за targetHistory дней), и логотипы. Инструменты added
+// (добавлены в цели последним SaveTargets) и курсы валют их цен докачиваются от synced_to по сегодняшний
+// день: свечи могли остаться с утра или с тех пор, как бумагу убрали из целей, а цена лота — свеча × курс. Остальные шаги Sync не запускаются:
+// уже скачанное обновит обычный Sync.
+func (l *Loader) SyncTargets(ctx context.Context, accountID string, added []string) error {
 	if !l.Connected() {
 		return ErrNoToken
 	}
@@ -180,14 +203,30 @@ func (l *Loader) SyncTargets(ctx context.Context, accountID string) error {
 	if err != nil {
 		return err
 	}
-	var missing []string
+	var uids []string
 	for _, uid := range b.targetCandleUIDs(l.base) {
 		if _, ok := syncedTo[uid]; !ok {
-			missing = append(missing, uid)
+			uids = append(uids, uid)
 		}
 	}
+	for _, uid := range added {
+		refresh := []string{uid}
+		if entry, ok := entries[uid]; ok {
+			if code := priceCurrency(entry); code != "" && code != l.base {
+				if instrument, ok := cur.Exchange[code]; ok {
+					refresh = append(refresh, instrument.UID)
+				}
+			}
+		}
+		for _, uid := range refresh {
+			if !slices.Contains(uids, uid) {
+				uids = append(uids, uid)
+			}
+		}
+	}
+	slices.Sort(uids)
 	now := time.Now()
-	candlesErr := l.downloadCandles(ctx, candleRequests(missing, recentStart(now), nil), now)
+	candlesErr := l.downloadCandles(ctx, candleRequests(uids, recentStart(now), syncedTo), now)
 	logosErr := l.downloadLogos(ctx, b.targetLogos(), now)
 	return errors.Join(candlesErr, logosErr)
 }

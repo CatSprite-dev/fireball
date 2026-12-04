@@ -47,11 +47,12 @@ func (s *PortfolioService) SetTargets(ctx context.Context, accountID string, tar
 			return errors.New("Нет такого счёта")
 		}
 	}
-	if err := s.source.SaveTargets(ctx, accountID, list); err != nil {
+	added, err := s.source.SaveTargets(ctx, accountID, list)
+	if err != nil {
 		s.logger.Error("save targets failed", "error", err)
 		return errors.New("Не удалось сохранить цели")
 	}
-	go s.refreshTargets(s.background(), accountID)
+	go s.refreshTargets(s.background(), accountID, added)
 	return nil
 }
 
@@ -77,12 +78,12 @@ func checkTargets(targets []TargetInput) ([]load.Target, error) {
 	return list, nil
 }
 
-// refreshTargets докачивает недостающее для целей счёта и собирает новые данные.
+// refreshTargets докачивает недостающее для целей счёта (added — добавленные сохранением) и собирает новые данные.
 // Без брокера или сети данные всё равно собираются: цели видны, цены появятся после Sync.
-func (s *PortfolioService) refreshTargets(ctx context.Context, accountID string) {
+func (s *PortfolioService) refreshTargets(ctx context.Context, accountID string, added []string) {
 	s.targeting.Lock()
 	defer s.targeting.Unlock()
-	if err := s.source.SyncTargets(ctx, accountID); err != nil && !errors.Is(err, load.ErrNoToken) {
+	if err := s.source.SyncTargets(ctx, accountID, added); err != nil && !errors.Is(err, load.ErrNoToken) {
 		s.logger.Warn("targets sync failed, using stored data", "error", err)
 	}
 	if err := s.publish(ctx); err != nil {

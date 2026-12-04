@@ -37,9 +37,11 @@ func (f *fakeSource) Connect(context.Context, string) error {
 
 func (f *fakeSource) Connected() bool { return f.connected }
 
-func (f *fakeSource) SaveTargets(context.Context, string, []load.Target) error { return nil }
+func (f *fakeSource) SaveTargets(context.Context, string, []load.Target) ([]string, error) {
+	return nil, nil
+}
 
-func (f *fakeSource) SyncTargets(context.Context, string) error { return nil }
+func (f *fakeSource) SyncTargets(context.Context, string, []string) error { return nil }
 
 func (f *fakeSource) Resync(context.Context) error { return nil }
 
