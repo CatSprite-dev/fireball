@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/CatSprite-dev/fireball/v2/internal/ledger"
 	"github.com/CatSprite-dev/fireball/v2/internal/store"
 	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
@@ -92,39 +94,67 @@ func (l *Loader) downloadBondCards(ctx context.Context, b *book, now time.Time) 
 		known[row.UID] = !row.NotFound || now.Sub(row.FetchedAt) < notFoundRetry
 	}
 
+	// Бумаги — одновременно, инструменты одной бумаги — по очереди, до первого найденного. Ошибка брокера
+	// не останавливает остальные (в результате — первая по порядку бумаг), ошибка marshal — всё.
+	byKey := uidsByKey(b.events, b.cur.ByAsset)
+	var keys []string
+	for key, f := range ledger.ByInstrument(b.events, b.cur.ByAsset) {
+		if f.Kind == ledger.InstrumentBond && b.bondCurrencies[key] == "" {
+			keys = append(keys, key)
+		}
+	}
+	type result struct {
+		cards                       []store.BondCard
+		requested, notFound, failed int
+		err                         error
+	}
+	results := make([]result, len(keys))
+	g, gctx := errgroup.WithContext(ctx)
+	for i, key := range keys {
+		g.Go(func() error {
+			r := &results[i]
+			for _, uid := range byKey[key] {
+				if known[uid] {
+					continue
+				}
+				r.requested++
+				card, err := l.api().GetBondBy(gctx, tinvest.InstrumentIDUID, "", uid)
+				if isNotFound(err) {
+					r.cards = append(r.cards, store.BondCard{UID: uid, FetchedAt: now, NotFound: true})
+					r.notFound++
+					continue
+				}
+				if err != nil {
+					if r.err == nil {
+						r.err = fmt.Errorf("bond %s: %w", uid, err)
+					}
+					r.failed++
+					continue
+				}
+				raw, err := json.Marshal(card)
+				if err != nil {
+					return fmt.Errorf("marshal bond %s: %w", uid, err)
+				}
+				r.cards = append(r.cards, store.BondCard{UID: uid, Raw: raw, FetchedAt: now})
+				break
+			}
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return err
+	}
 	var saved []store.BondCard
 	var firstErr error
 	requested, notFound, failed := 0, 0, 0
-	byKey := uidsByKey(b.events, b.cur.ByAsset)
-	for key, f := range ledger.ByInstrument(b.events, b.cur.ByAsset) {
-		if f.Kind != ledger.InstrumentBond || b.bondCurrencies[key] != "" {
-			continue
+	for _, r := range results {
+		saved = append(saved, r.cards...)
+		if firstErr == nil {
+			firstErr = r.err
 		}
-		for _, uid := range byKey[key] {
-			if known[uid] {
-				continue
-			}
-			requested++
-			card, err := l.api().GetBondBy(ctx, tinvest.InstrumentIDUID, "", uid)
-			if isNotFound(err) {
-				saved = append(saved, store.BondCard{UID: uid, FetchedAt: now, NotFound: true})
-				notFound++
-				continue
-			}
-			if err != nil {
-				if firstErr == nil {
-					firstErr = fmt.Errorf("bond %s: %w", uid, err)
-				}
-				failed++
-				continue
-			}
-			raw, err := json.Marshal(card)
-			if err != nil {
-				return fmt.Errorf("marshal bond %s: %w", uid, err)
-			}
-			saved = append(saved, store.BondCard{UID: uid, Raw: raw, FetchedAt: now})
-			break
-		}
+		requested += r.requested
+		notFound += r.notFound
+		failed += r.failed
 	}
 	if err := l.st.SaveBondCards(ctx, saved); err != nil {
 		return fmt.Errorf("save bonds: %w", err)

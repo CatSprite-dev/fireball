@@ -8,6 +8,8 @@ import (
 	"slices"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/CatSprite-dev/fireball/v2/internal/store"
 	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
 )
@@ -47,27 +49,50 @@ func (l *Loader) syncInstruments(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// Инструменты — одновременно. Ошибка брокера не останавливает остальные (в errs — первая по порядку
+	// missing), ошибка marshal — всё.
+	type result struct {
+		row *store.Instrument
+		err error
+	}
+	results := make([]result, len(missing))
+	g, gctx := errgroup.WithContext(ctx)
+	for i, uid := range missing {
+		g.Go(func() error {
+			inst, err := l.api().GetInstrumentBy(gctx, tinvest.InstrumentIDUID, "", uid)
+			if isNotFound(err) {
+				results[i].row = &store.Instrument{UID: uid, Kind: kindInstrument, FetchedAt: now, NotFound: true}
+				return nil
+			}
+			if err != nil {
+				results[i].err = fmt.Errorf("instrument %s: %w", uid, err)
+				return nil
+			}
+			raw, err := json.Marshal(inst)
+			if err != nil {
+				return fmt.Errorf("marshal instrument %s: %w", uid, err)
+			}
+			results[i].row = &store.Instrument{UID: uid, Kind: kindInstrument, Raw: raw, FetchedAt: now}
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return err
+	}
 	var rows []store.Instrument
 	notFound, failed := 0, 0
-	for _, uid := range missing {
-		inst, err := l.api().GetInstrumentBy(ctx, tinvest.InstrumentIDUID, "", uid)
-		if isNotFound(err) {
-			rows = append(rows, store.Instrument{UID: uid, Kind: kindInstrument, FetchedAt: now, NotFound: true})
-			notFound++
-			continue
-		}
-		if err != nil {
+	for _, r := range results {
+		if r.err != nil {
 			if failed == 0 {
-				errs = append(errs, fmt.Errorf("instrument %s: %w", uid, err))
+				errs = append(errs, r.err)
 			}
 			failed++
 			continue
 		}
-		raw, err := json.Marshal(inst)
-		if err != nil {
-			return fmt.Errorf("marshal instrument %s: %w", uid, err)
+		if r.row.NotFound {
+			notFound++
 		}
-		rows = append(rows, store.Instrument{UID: uid, Kind: kindInstrument, Raw: raw, FetchedAt: now})
+		rows = append(rows, *r.row)
 	}
 	if err := l.st.SaveInstruments(ctx, rows); err != nil {
 		return fmt.Errorf("save instruments: %w", err)

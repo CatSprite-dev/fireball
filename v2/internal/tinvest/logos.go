@@ -26,6 +26,11 @@ func (c *Client) GetLogo(ctx context.Context, name string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("logo %s: create request: %w", name, err)
 	}
+	release, err := c.acquire(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("logo %s: %w", name, err)
+	}
+	defer release()
 	res, err := c.httpClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("logo %s: send request: %w", name, err)

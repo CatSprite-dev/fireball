@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -73,10 +74,14 @@ func TestReadBondCurrencies(t *testing.T) {
 
 func TestDownloadBondCards(t *testing.T) {
 	// BondBy: «m» — погашенная, брокер её знает (номинал в долларах); «gone-…» — брокер не находит, 404 с кодом 50002.
+	// запросы идут одновременно: bodies — под mu.
+	var mu sync.Mutex
 	var bodies []string
 	transport := &fakeTransport{respond: func(r *http.Request) (*http.Response, error) {
 		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
 		bodies = append(bodies, string(body))
+		mu.Unlock()
 		if strings.Contains(string(body), "gone") {
 			return &http.Response{StatusCode: http.StatusNotFound, Header: http.Header{},
 				Body: io.NopCloser(strings.NewReader(`{"code":5,"message":"Instrument not found","description":"50002"}`))}, nil

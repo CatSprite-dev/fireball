@@ -24,11 +24,13 @@ const (
 )
 
 type Client struct {
-	baseURL     string
-	token       string
-	httpClient  *http.Client
-	limiter     *Limiter
-	logger      *slog.Logger
+	baseURL    string
+	token      string
+	httpClient *http.Client
+	limiter    *Limiter
+	logger     *slog.Logger
+	// semaphore — единственное ограничение одновременных запросов к брокеру (API и логотипы):
+	// load запускает запросы шага Sync сразу все и опирается на него, своих лимитов не заводит.
 	semaphore   chan struct{}
 	backoffBase time.Duration
 }
@@ -82,12 +84,11 @@ func (c *Client) doOnce(ctx context.Context, method string, body []byte) ([]byte
 		c.logger.Debug("rate limit wait", "method", method, "waited", waited)
 	}
 
-	select {
-	case c.semaphore <- struct{}{}:
-		defer func() { <-c.semaphore }()
-	case <-ctx.Done():
-		return nil, 0, fmt.Errorf("%s: wait for slot: %w", method, ctx.Err())
+	release, err := c.acquire(ctx)
+	if err != nil {
+		return nil, 0, fmt.Errorf("%s: %w", method, err)
 	}
+	defer release()
 
 	url := c.baseURL + "." + method
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
@@ -127,6 +128,16 @@ func (c *Client) doOnce(ctx context.Context, method string, body []byte) ([]byte
 	}
 
 	return data, 0, nil
+}
+
+// acquire занимает место в semaphore; release его освобождает.
+func (c *Client) acquire(ctx context.Context) (release func(), err error) {
+	select {
+	case c.semaphore <- struct{}{}:
+		return func() { <-c.semaphore }, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("wait for slot: %w", ctx.Err())
+	}
 }
 
 func (c *Client) retryable(ctx context.Context, err error) bool {

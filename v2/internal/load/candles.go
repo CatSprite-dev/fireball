@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/CatSprite-dev/fireball/v2/internal/ledger"
 	"github.com/CatSprite-dev/fireball/v2/internal/series"
 	"github.com/CatSprite-dev/fireball/v2/internal/store"
@@ -82,38 +84,63 @@ func (l *Loader) candlesSyncedTo(ctx context.Context) (map[string]time.Time, err
 // downloadCandles скачивает свечи по запросам и после каждого инструмента записывает
 // в sync_state сегодняшний день — даже если свечей не пришло или брокер инструмента не знает:
 // бумаги без торгов не запрашиваются каждый раз с начала.
+// Инструменты качаются одновременно (одновременность и частоту держит клиент). Ошибка брокера
+// по инструменту не останавливает остальные, в результате — первая по порядку requests;
+// ошибка marshal или записи в базу останавливает всё.
 func (l *Loader) downloadCandles(ctx context.Context, requests []candleRequest, now time.Time) error {
 	today := series.Day(now).Format(time.DateOnly)
+	type result struct {
+		saved    int
+		notFound bool
+		err      error
+	}
+	results := make([]result, len(requests))
+	g, gctx := errgroup.WithContext(ctx)
+	for i, req := range requests {
+		g.Go(func() error {
+			candles, err := l.api().GetCandles(gctx, req.UID, req.From, now, tinvest.CandleIntervalDay)
+			if isNotFound(err) {
+				candles, err = &tinvest.Candles{}, nil
+				results[i].notFound = true
+			}
+			if err != nil {
+				results[i].err = fmt.Errorf("candles %s: %w", req.UID, err)
+				return nil
+			}
+			rows := make([]store.Candle, 0, len(candles.Candles))
+			for _, c := range candles.Candles {
+				raw, err := json.Marshal(c)
+				if err != nil {
+					return fmt.Errorf("marshal candle %s: %w", req.UID, err)
+				}
+				rows = append(rows, store.Candle{UID: req.UID, Day: series.Day(c.Time).Format(time.DateOnly), Raw: raw})
+			}
+			if err := l.st.SaveCandles(gctx, rows); err != nil {
+				return fmt.Errorf("save candles %s: %w", req.UID, err)
+			}
+			if err := l.st.SaveSyncStates(gctx, []store.SyncState{{Source: candlesSource, Key: req.UID, SyncedTo: today}}); err != nil {
+				return fmt.Errorf("save candles state %s: %w", req.UID, err)
+			}
+			results[i].saved = len(rows)
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return err
+	}
 	var firstErr error
 	saved, notFound, failed := 0, 0, 0
-	for _, req := range requests {
-		candles, err := l.api().GetCandles(ctx, req.UID, req.From, now, tinvest.CandleIntervalDay)
-		if isNotFound(err) {
-			candles, err = &tinvest.Candles{}, nil
-			notFound++
-		}
-		if err != nil {
+	for _, r := range results {
+		switch {
+		case r.err != nil:
 			if firstErr == nil {
-				firstErr = fmt.Errorf("candles %s: %w", req.UID, err)
+				firstErr = r.err
 			}
 			failed++
-			continue
+		case r.notFound:
+			notFound++
 		}
-		rows := make([]store.Candle, 0, len(candles.Candles))
-		for _, c := range candles.Candles {
-			raw, err := json.Marshal(c)
-			if err != nil {
-				return fmt.Errorf("marshal candle %s: %w", req.UID, err)
-			}
-			rows = append(rows, store.Candle{UID: req.UID, Day: series.Day(c.Time).Format(time.DateOnly), Raw: raw})
-		}
-		if err := l.st.SaveCandles(ctx, rows); err != nil {
-			return fmt.Errorf("save candles %s: %w", req.UID, err)
-		}
-		if err := l.st.SaveSyncStates(ctx, []store.SyncState{{Source: candlesSource, Key: req.UID, SyncedTo: today}}); err != nil {
-			return fmt.Errorf("save candles state %s: %w", req.UID, err)
-		}
-		saved += len(rows)
+		saved += r.saved
 	}
 	l.logger.Info("candles synced", "instruments", len(requests), "saved", saved, "not_found", notFound, "failed", failed)
 	return firstErr

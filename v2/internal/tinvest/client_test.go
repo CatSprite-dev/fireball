@@ -135,3 +135,56 @@ func TestRetryOnConnectionDrop(t *testing.T) {
 		t.Fatalf("server got %d calls, want 2", got)
 	}
 }
+
+// toServer отправляет любой запрос клиента (и к CDN логотипов) на тестовый сервер.
+type toServer struct{ host string }
+
+func (s toServer) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.URL.Scheme, r.URL.Host = "http", s.host
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// Запросов API и логотипов через один клиент одновременно не больше 10 — и все 10 мест заняты.
+func TestConcurrencyLimit(t *testing.T) {
+	var current, peak atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := current.Add(1)
+		for {
+			p := peak.Load()
+			if n <= p || peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+		current.Add(-1)
+		w.Write([]byte(`{"candles":[]}`))
+	}))
+	t.Cleanup(server.Close)
+
+	c := New("test-token", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	c.baseURL = server.URL + "/rest/test.v1"
+	c.httpClient = &http.Client{Transport: toServer{host: strings.TrimPrefix(server.URL, "http://")}}
+
+	ctx := context.Background()
+	errs := make(chan error, 40)
+	for i := range 40 {
+		go func() {
+			var err error
+			if i%2 == 0 {
+				_, err = c.DoRequest(ctx, "MarketDataService/GetCandles", struct{}{})
+			} else {
+				_, err = c.GetLogo(ctx, "logo.png")
+			}
+			errs <- err
+		}()
+	}
+	for range 40 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := peak.Load(); got != 10 {
+		t.Errorf("одновременно запросов %d, want 10", got)
+	}
+}

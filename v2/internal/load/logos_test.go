@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -45,6 +46,8 @@ func TestDownloadLogos(t *testing.T) {
 		t.Fatal(err)
 	}
 	// запрошены только недостающие, по адресу <имя>x160.png, без токена.
+	// Логотипы качаются одновременно, порядок запросов не важен.
+	slices.Sort(transport.methods)
 	if want := []string{"bx160.png", "missingx160.png"}; strings.Join(transport.methods, " ") != strings.Join(want, " ") {
 		t.Errorf("запросы %v, want %v", transport.methods, want)
 	}

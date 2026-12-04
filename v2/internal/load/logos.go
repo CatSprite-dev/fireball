@@ -7,6 +7,8 @@ import (
 	"slices"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/CatSprite-dev/fireball/v2/internal/store"
 	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
 )
@@ -45,28 +47,50 @@ func (l *Loader) downloadLogos(ctx context.Context, names []string, now time.Tim
 		known[s.Name] = !s.NotFound || now.Sub(s.FetchedAt) < notFoundRetry
 	}
 
+	// Логотипы — одновременно; ошибка одного не останавливает остальные, в результате — первая по порядку names.
+	var missing []string
+	for _, name := range names {
+		if !known[name] {
+			missing = append(missing, name)
+		}
+	}
+	type result struct {
+		row *store.Logo
+		err error
+	}
+	results := make([]result, len(missing))
+	var g errgroup.Group
+	for i, name := range missing {
+		g.Go(func() error {
+			image, err := l.api().GetLogo(ctx, name)
+			if errors.Is(err, tinvest.ErrLogoNotFound) {
+				results[i].row = &store.Logo{Name: name, FetchedAt: now, NotFound: true}
+				return nil
+			}
+			if err != nil {
+				results[i].err = fmt.Errorf("logo %s: %w", name, err)
+				return nil
+			}
+			results[i].row = &store.Logo{Name: name, Image: image, FetchedAt: now}
+			return nil
+		})
+	}
+	g.Wait()
 	var rows []store.Logo
 	var firstErr error
-	requested, notFound, failed := 0, 0, 0
-	for _, name := range names {
-		if known[name] {
-			continue
-		}
-		requested++
-		image, err := l.api().GetLogo(ctx, name)
-		if errors.Is(err, tinvest.ErrLogoNotFound) {
-			rows = append(rows, store.Logo{Name: name, FetchedAt: now, NotFound: true})
-			notFound++
-			continue
-		}
-		if err != nil {
+	requested, notFound, failed := len(missing), 0, 0
+	for _, r := range results {
+		if r.err != nil {
 			if firstErr == nil {
-				firstErr = fmt.Errorf("logo %s: %w", name, err)
+				firstErr = r.err
 			}
 			failed++
 			continue
 		}
-		rows = append(rows, store.Logo{Name: name, Image: image, FetchedAt: now})
+		if r.row.NotFound {
+			notFound++
+		}
+		rows = append(rows, *r.row)
 	}
 	if err := l.st.SaveLogos(ctx, rows); err != nil {
 		return fmt.Errorf("save logos: %w", err)
