@@ -69,6 +69,39 @@ function leave() {
   open.value = false
   emit('cancel')
 }
+
+// Список живёт в <Teleport to="body"> с position: fixed: таблица Пропорций лежит в .scroll
+// с overflow-x: auto, из-за него overflow-y тоже auto, и absolute-список обрезался по краю таблицы.
+// Поэтому координаты считаем сами по полю ввода и пересчитываем на прокрутку и resize.
+const popupStyle = ref<Record<string, string>>({})
+
+function place() {
+  const el = input.value
+  if (!el) return
+  const r = el.getBoundingClientRect()
+  const below = window.innerHeight - r.bottom - 4
+  const above = r.top - 4
+  const up = below < 200 && above > below
+  popupStyle.value = {
+    left: `${r.left}px`,
+    width: `${r.width}px`,
+    ...(up ? {bottom: `${window.innerHeight - r.top + 4}px`} : {top: `${r.bottom + 4}px`}),
+    maxHeight: `${Math.max(0, Math.min(360, up ? above : below))}px`,
+  }
+}
+
+function unlisten() {
+  window.removeEventListener('resize', place)
+  window.removeEventListener('scroll', place, true)
+}
+
+watch(open, o => {
+  if (!o) return unlisten()
+  place()
+  window.addEventListener('resize', place)
+  window.addEventListener('scroll', place, true)
+})
+onBeforeUnmount(unlisten)
 </script>
 
 <template>
@@ -92,29 +125,31 @@ function leave() {
     <p v-if="error" class="hint error">{{ error }}</p>
 
     <!-- mousedown.prevent: поле не теряет фокус до клика, иначе список закрылся бы раньше выбора. -->
-    <ul v-if="open" class="popup" role="listbox" @mousedown.prevent>
-      <li v-if="results.length === 0" class="empty muted">Ничего не нашлось</li>
-      <li
-        v-for="(f, i) in results"
-        :key="f.uid"
-        role="option"
-        :aria-selected="i === active"
-        :aria-disabled="taken.includes(f.key)"
-        :class="['item', {active: i === active, disabled: taken.includes(f.key)}]"
-        @mouseenter="active = i"
-        @click="pick(f)"
-      >
-        <SecurityAvatar :logo="f.logo" :name="f.name" :ticker="f.ticker" :color="f.color" />
-        <span class="name">{{ f.name || f.ticker }}</span>
-        <span class="ticker">{{ f.ticker }}</span>
-        <span v-if="f.currency && f.currency !== 'RUB'" class="currency" :title="f.currency">{{ currencySign(f.currency) }}</span>
-        <span class="marks">
-          <span v-if="taken.includes(f.key)" class="mark">уже в целях</span>
-          <span v-if="f.mine" class="mark mine">моя</span>
-          <span v-if="f.forQual" class="mark">для квалов</span>
-        </span>
-      </li>
-    </ul>
+    <Teleport to="body">
+      <ul v-if="open" class="popup" :style="popupStyle" role="listbox" @mousedown.prevent>
+        <li v-if="results.length === 0" class="empty muted">Ничего не нашлось</li>
+        <li
+          v-for="(f, i) in results"
+          :key="f.uid"
+          role="option"
+          :aria-selected="i === active"
+          :aria-disabled="taken.includes(f.key)"
+          :class="['item', {active: i === active, disabled: taken.includes(f.key)}]"
+          @mouseenter="active = i"
+          @click="pick(f)"
+        >
+          <SecurityAvatar :logo="f.logo" :name="f.name" :ticker="f.ticker" :color="f.color" />
+          <span class="name">{{ f.name || f.ticker }}</span>
+          <span class="ticker">{{ f.ticker }}</span>
+          <span v-if="f.currency && f.currency !== 'RUB'" class="currency" :title="f.currency">{{ currencySign(f.currency) }}</span>
+          <span class="marks">
+            <span v-if="taken.includes(f.key)" class="mark">уже в целях</span>
+            <span v-if="f.mine" class="mark mine">моя</span>
+            <span v-if="f.forQual" class="mark">для квалов</span>
+          </span>
+        </li>
+      </ul>
+    </Teleport>
   </div>
 </template>
 
@@ -148,12 +183,11 @@ function leave() {
   color: var(--neg);
 }
 .popup {
-  position: absolute;
-  top: 40px;
-  left: 0;
-  right: 0;
+  position: fixed;
   z-index: 40;
-  max-height: 360px;
+  /* В body список не наследует шрифт ячейки таблицы: задаём тот же, что у td в ProportionsTable. */
+  font-family: var(--cond);
+  font-size: 15px;
   margin: 0;
   padding: 4px 0;
   overflow-y: auto;
