@@ -94,7 +94,7 @@ func TestResync(t *testing.T) {
 
 	// сбой одного шага (справочник облигаций): счета прошли, но перекачка не удалась — рабочая база прежняя.
 	useTransport(t, resyncBroker(true))
-	if err := l.Resync(ctx); err == nil || !strings.Contains(err.Error(), "sync exchange") {
+	if err := l.Resync(ctx, nil); err == nil || !strings.Contains(err.Error(), "sync exchange") {
 		t.Fatalf("сбой шага: err = %v, want ошибку exchange", err)
 	}
 	check("сбой шага", "old", "old-op")
@@ -102,7 +102,7 @@ func TestResync(t *testing.T) {
 	// все шаги прошли: брокерские таблицы заменены скачанным, цели на месте, время синхронизации — новое.
 	useTransport(t, resyncBroker(false))
 	start := time.Now().Add(-time.Second)
-	if err := l.Resync(ctx); err != nil {
+	if err := l.Resync(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	check("успех", "new", "new-op")

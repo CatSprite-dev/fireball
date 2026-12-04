@@ -48,7 +48,7 @@ const confirming = ref(false)
         <template v-else>Ещё не обновлялись</template>
       </span>
       <template v-if="confirming">
-        <p class="note">Скачать всё заново? Это займёт около двух минут, окно в это время не закрывайте.</p>
+        <p class="note">Скачать всё заново? Это может занять время, особенно при большой истории операций. Не закрывайте окно до завершения.</p>
         <span class="actions">
           <button type="button" class="action strong" @click="emit('resync')">Скачать</button>
           <button type="button" class="action" @click="confirming = false">Отмена</button>

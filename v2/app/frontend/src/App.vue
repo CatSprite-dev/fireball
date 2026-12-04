@@ -7,9 +7,10 @@ import PeriodSwitch from './components/overview/PeriodSwitch.vue'
 import TokenScreen from './components/TokenScreen.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import ResyncScreen from './components/ResyncScreen.vue'
+import FirstLoadScreen from './components/FirstLoadScreen.vue'
 import {PortfolioService} from '../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
 import {dateOf, dateTime, day} from './format'
-import {connected, syncStatus} from './data'
+import {connected, dataVersion, syncStatus} from './data'
 
 const tabs = ['Обзор', 'Пропорции', 'Как считается'] as const
 const tab = ref<(typeof tabs)[number]>('Обзор')
@@ -70,6 +71,13 @@ function resync() {
   settings.value = false
   resyncing.value = true
 }
+// Первая загрузка: данных ещё нет, а обновление идёт или не удалось — заглушка на всё окно.
+const firstLoad = computed(() => {
+  const st = syncStatus.value
+  return dataVersion.value === 0 && !resyncing.value && !!st && (st.running || (st.result !== '' && st.result !== 'ok'))
+})
+// Пока на окне заглушка, остальное недоступно.
+const covered = computed(() => resyncing.value || firstLoad.value)
 function tokenAccepted() {
   connected.value = true
   changingToken.value = false
@@ -88,7 +96,7 @@ function refresh() {
   <!-- Идёт синхронизация: тонкая полоса сверху на всю ширину, ничего не перекрывает и не сдвигает. -->
   <div v-if="syncStatus?.running" class="progress" aria-hidden="true"><span></span></div>
   <!-- Брокер не принял токен: данные из базы показываются как обычно, сверху — полоса. -->
-  <div v-if="syncStatus?.result === 'unauthorized'" class="banner" role="alert" :inert="resyncing">
+  <div v-if="syncStatus?.result === 'unauthorized'" class="banner" role="alert" :inert="covered">
     <span>
       Токен больше не принимается брокером.
       <template v-if="syncStatus.syncedAt">Показаны данные от {{ dateOf(syncStatus.syncedAt) }}.</template>
@@ -96,7 +104,7 @@ function refresh() {
     <button type="button" @click="changeToken">Ввести новый токен</button>
   </div>
   <!-- Шапка — полоса под кнопками окна macOS: окно тянется за её фон, кнопки и списки таскать нельзя. -->
-  <header class="header" :inert="resyncing">
+  <header class="header" :inert="covered">
     <div class="cell brand">
       <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
         <circle cx="15" cy="12" r="6.5" fill="var(--me)" />
@@ -155,7 +163,7 @@ function refresh() {
     </div>
   </header>
 
-  <main class="main" :inert="resyncing">
+  <main class="main" :inert="covered">
     <!-- KeepAlive: при уходе на другую вкладку «Обзор» и «Пропорции» не уничтожаются — режим графика,
          галочки, сортировка, счёт и введённые цели сохраняются, данные заново не запрашиваются. -->
     <KeepAlive>
@@ -166,6 +174,7 @@ function refresh() {
   </main>
   <SettingsPanel v-if="settings" @close="settings = false" @change-token="changeToken" @resync="resync" />
   <ResyncScreen v-if="resyncing" @done="resyncing = false" />
+  <FirstLoadScreen v-if="firstLoad" @change-token="changeToken" />
   </template>
 </template>
 

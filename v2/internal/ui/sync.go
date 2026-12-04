@@ -25,6 +25,7 @@ type syncResult struct {
 // SyncStatus — состояние синхронизации для окна. Данные из базы показываются при любом итоге.
 type SyncStatus struct {
 	Running  bool   `json:"running"`  // обновление идёт
+	Step     string `json:"step"`     // шаг идущего обновления: load.StepAccounts … load.StepRead; пусто — не идёт
 	Result   string `json:"result"`   // итог последней синхронизации в этом запуске: ok, offline, unauthorized, error; пусто — ещё не было
 	Error    string `json:"error"`    // для error — кратко, первая строка ошибки
 	SyncedAt string `json:"syncedAt"` // начало последней удачной синхронизации, RFC 3339; пусто — её ещё не было
@@ -33,9 +34,9 @@ type SyncStatus struct {
 // SyncStatus — состояние синхронизации. При каждой смене окно получает EventSyncStatus.
 func (s *PortfolioService) SyncStatus() SyncStatus {
 	s.statusMu.Lock()
-	st := s.status
+	st, step := s.status, s.step
 	s.statusMu.Unlock()
-	result := SyncStatus{Running: s.syncing.Load(), Result: st.Result, Error: st.Error}
+	result := SyncStatus{Running: s.syncing.Load(), Step: step, Result: st.Result, Error: st.Error}
 	if d := s.data.Load(); d != nil && !d.SyncedAt.IsZero() {
 		result.SyncedAt = d.SyncedAt.Format(time.RFC3339)
 	}
@@ -81,6 +82,7 @@ func (s *PortfolioService) run(ctx context.Context, resync bool) {
 		if err != nil {
 			s.logger.Warn("sync failed, using stored data", "resync", resync, "error", err)
 		}
+		s.setStep(load.StepRead)
 		if err := s.publish(ctx); err != nil {
 			s.logger.Error("read failed, keeping previous data", "error", err)
 		}
@@ -92,6 +94,9 @@ func (s *PortfolioService) run(ctx context.Context, resync bool) {
 			break
 		}
 	}
+	s.statusMu.Lock()
+	s.step = ""
+	s.statusMu.Unlock()
 	s.syncing.Store(false)
 	s.statusChanged()
 	// again мог подняться между проверкой и освобождением: тогда обновление ещё одно.
@@ -104,12 +109,13 @@ func (s *PortfolioService) run(ctx context.Context, resync bool) {
 // то, чего не хватает целям Пропорций: во временной базе целей не было. Её ошибка перекачку не отменяет.
 func (s *PortfolioService) sync(ctx context.Context, resync bool) error {
 	if !resync {
-		_, err := s.source.Sync(ctx)
+		_, err := s.source.Sync(ctx, s.setStep)
 		return err
 	}
-	if err := s.source.Resync(ctx); err != nil {
+	if err := s.source.Resync(ctx, s.setStep); err != nil {
 		return err
 	}
+	s.setStep(load.StepTargets)
 	accounts, err := s.source.TargetAccounts(ctx)
 	if err != nil {
 		s.logger.Warn("targets sync skipped, accounts with targets not read", "error", err)
@@ -120,6 +126,17 @@ func (s *PortfolioService) sync(ctx context.Context, resync bool) error {
 		}
 	}
 	return nil
+}
+
+// setStep запоминает шаг идущего обновления; окно узнаёт о нём, только если шаг сменился.
+func (s *PortfolioService) setStep(name string) {
+	s.statusMu.Lock()
+	changed := s.step != name
+	s.step = name
+	s.statusMu.Unlock()
+	if changed {
+		s.statusChanged()
+	}
 }
 
 // classify — итог синхронизации по её ошибке: токен не принят — по тому же правилу, что в SetToken.

@@ -22,7 +22,8 @@ import (
 // удачной, решает вызывающий (обычное обновление — да, Resync — нет).
 // На пустой базе (первый запуск, Resync) каждый шаг скачивает всё.
 // Синхронизация без общей ошибки записывает своё время (Data.SyncedAt).
-func (l *Loader) Sync(ctx context.Context) (SyncReport, error) {
+// step (может быть nil) вызывается перед каждым шагом с его именем (StepAccounts … StepAccrued).
+func (l *Loader) Sync(ctx context.Context, step func(name string)) (SyncReport, error) {
 	if !l.Connected() {
 		return SyncReport{}, ErrNoToken
 	}
@@ -31,28 +32,31 @@ func (l *Loader) Sync(ctx context.Context) (SyncReport, error) {
 		table string
 		sync  func(context.Context) error
 	}{
-		{"accounts", l.syncAccounts},
-		{"operations", l.syncOperations},
-		{"portfolios", l.syncPortfolios},
-		{"instruments", l.syncInstruments},
-		{"exchange", l.syncExchange},
-		{"bonds", l.syncBonds},
-		{"logos", l.syncLogos},
-		{"candles", l.syncCandles},
-		{"accrued", l.syncAccrued},
+		{StepAccounts, l.syncAccounts},
+		{StepOperations, l.syncOperations},
+		{StepPortfolios, l.syncPortfolios},
+		{StepInstruments, l.syncInstruments},
+		{StepExchange, l.syncExchange},
+		{StepBonds, l.syncBonds},
+		{StepLogos, l.syncLogos},
+		{StepCandles, l.syncCandles},
+		{StepAccrued, l.syncAccrued},
 	}
 
 	var report SyncReport
 	var accountsErr error
-	for i, step := range steps {
-		err := step.sync(ctx)
+	for i, s := range steps {
+		if step != nil {
+			step(s.table)
+		}
+		err := s.sync(ctx)
 		if i == 0 && IsNetworkError(err) {
-			err = fmt.Errorf("sync stopped after %s, broker unreachable (%s): %w", step.table, time.Since(start).Round(time.Millisecond), err)
+			err = fmt.Errorf("sync stopped after %s, broker unreachable (%s): %w", s.table, time.Since(start).Round(time.Millisecond), err)
 			return SyncReport{Failed: []error{err}}, err
 		}
 		if err != nil {
-			l.logger.Warn("sync failed", "table", step.table, "error", err)
-			report.Failed = append(report.Failed, fmt.Errorf("sync %s: %w", step.table, err))
+			l.logger.Warn("sync failed", "table", s.table, "error", err)
+			report.Failed = append(report.Failed, fmt.Errorf("sync %s: %w", s.table, err))
 			if i == 0 {
 				accountsErr = err
 			}
@@ -68,6 +72,22 @@ func (l *Loader) Sync(ctx context.Context) (SyncReport, error) {
 	return report, nil
 }
 
+// Имена шагов для step в Sync и Resync: шаги Sync по порядку; StepTargets — докачка для целей после Resync,
+// StepRead — сборка данных из базы (их вызывает тот, кто запускает эти шаги).
+const (
+	StepAccounts    = "accounts"
+	StepOperations  = "operations"
+	StepPortfolios  = "portfolios"
+	StepInstruments = "instruments"
+	StepExchange    = "exchange"
+	StepBonds       = "bonds"
+	StepLogos       = "logos"
+	StepCandles     = "candles"
+	StepAccrued     = "accrued"
+	StepTargets     = "targets"
+	StepRead        = "read"
+)
+
 // SyncReport — итог Sync по шагам.
 type SyncReport struct {
 	Failed []error // ошибки шагов, которые не прошли, по порядку шагов; пусто — прошли все
@@ -79,7 +99,8 @@ type SyncReport struct {
 // Ошибка — рабочая база прежняя. Временная база удаляется в любом случае.
 // Свечи и логотипы бумаг, которые есть только в целях, Resync не скачивает: целей во временной базе
 // нет. Их докачивает SyncTargets после Resync для каждого счёта из TargetAccounts.
-func (l *Loader) Resync(ctx context.Context) (err error) {
+// step (может быть nil) — как в Sync: перед каждым шагом скачивания во временную базу.
+func (l *Loader) Resync(ctx context.Context, step func(name string)) (err error) {
 	if !l.Connected() {
 		return ErrNoToken
 	}
@@ -96,7 +117,7 @@ func (l *Loader) Resync(ctx context.Context) (err error) {
 
 	fresh := New(tmp, l.base, l.logger)
 	fresh.client.Store(l.api())
-	report, syncErr := fresh.Sync(ctx)
+	report, syncErr := fresh.Sync(ctx, step)
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close temp db: %w", err)
 	}

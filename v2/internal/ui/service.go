@@ -31,8 +31,8 @@ const EventSyncStatus = "sync:status"
 // бумаг обновлялись вместе с остальными; SyncTargets докачивает только то, чего не хватает целям счёта
 // (после Resync); TargetAccounts — счета, у которых в базе есть цели.
 type Source interface {
-	Sync(ctx context.Context) (load.SyncReport, error)
-	Resync(ctx context.Context) error
+	Sync(ctx context.Context, step func(name string)) (load.SyncReport, error)
+	Resync(ctx context.Context, step func(name string)) error
 	Read(ctx context.Context) (*load.Data, error)
 	Connect(ctx context.Context, token string) error
 	Connected() bool
@@ -63,6 +63,7 @@ type PortfolioService struct {
 	again    atomic.Bool
 	statusMu sync.Mutex
 	status   syncResult // итог последней синхронизации в этом запуске
+	step     string     // шаг идущего обновления (load.Step*); пусто — обновление не идёт
 
 	// Снимки собирают и refresh, и сохранение целей без синхронизации, одновременно. Read, начатый позже, видит в базе
 	// всё, что видел начатый раньше: поэтому снимок подменяется, только если его Read начат позже

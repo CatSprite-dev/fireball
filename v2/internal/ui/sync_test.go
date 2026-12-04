@@ -19,6 +19,7 @@ import (
 
 // gateSource — источник, у которого Sync ждёт, пока не закроют gate, и возвращает err; Resync
 // возвращает resyncErr, SyncTargets — targetsErr, SaveTargets — needSync; счета с целями в базе — targetAccounts.
+// Sync и Resync перед работой проходят шаги steps.
 // calls — по порядку: sync, resync, targets <счёт>, read.
 type gateSource struct {
 	mu             sync.Mutex
@@ -28,12 +29,16 @@ type gateSource struct {
 	targetsErr     error
 	targetAccounts []string
 	needSync       bool
+	steps          []string
 	syncs          int
 	calls          []string
 	synced         time.Time
 }
 
-func (f *gateSource) Sync(context.Context) (load.SyncReport, error) {
+func (f *gateSource) Sync(_ context.Context, step func(string)) (load.SyncReport, error) {
+	for _, name := range f.steps {
+		step(name)
+	}
 	f.mu.Lock()
 	f.syncs++
 	f.calls = append(f.calls, "sync")
@@ -47,7 +52,10 @@ func (f *gateSource) Sync(context.Context) (load.SyncReport, error) {
 
 func (f *gateSource) TargetAccounts(context.Context) ([]string, error) { return f.targetAccounts, nil }
 
-func (f *gateSource) Resync(context.Context) error {
+func (f *gateSource) Resync(_ context.Context, step func(string)) error {
+	for _, name := range f.steps {
+		step(name)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "resync")
@@ -123,9 +131,9 @@ func TestRefreshOnlyOneAtATime(t *testing.T) {
 	if src.count() != 1 {
 		t.Errorf("синхронизаций %d, want 1", src.count())
 	}
-	// окно узнало о начале и о конце.
-	if len(changed) != 2 {
-		t.Errorf("событий состояния %d, want 2", len(changed))
+	// окно узнало о начале, о шаге read (сборка данных) и о конце.
+	if len(changed) != 3 {
+		t.Errorf("событий состояния %d, want 3", len(changed))
 	}
 
 	// после конца — снова можно.
@@ -224,5 +232,48 @@ func TestSetTokenDuringRefresh(t *testing.T) {
 			t.Fatalf("синхронизаций %d, want 2", src.count())
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+// Step в SyncStatus идёт по шагам источника (повтор того же шага окну не сообщается), перед сборкой — read,
+// после полной перекачки — targets; после окончания пустой.
+func TestSyncStatusStep(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		resync bool
+		want   string
+	}{
+		{"обычное", false, "/true accounts/true candles/true read/true /false"},
+		{"полная перекачка", true, "/true accounts/true candles/true targets/true read/true /false"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			src := &gateSource{steps: []string{load.StepAccounts, load.StepAccounts, load.StepCandles}}
+			s, _ := newGateService(src)
+			var mu sync.Mutex
+			var seen []string
+			s.statusChanged = func() {
+				st := s.SyncStatus()
+				mu.Lock()
+				seen = append(seen, fmt.Sprintf("%s/%v", st.Step, st.Running))
+				mu.Unlock()
+			}
+			start := s.Refresh
+			if c.resync {
+				start = s.ResyncAll
+			}
+			if !start() {
+				t.Fatal("обновление не запустилось")
+			}
+			waitIdle(t, s)
+			mu.Lock()
+			got := strings.Join(seen, " ")
+			mu.Unlock()
+			if got != c.want {
+				t.Errorf("шаги %s, want %s", got, c.want)
+			}
+			if st := s.SyncStatus(); st.Step != "" || st.Running {
+				t.Errorf("после окончания %+v", st)
+			}
+		})
 	}
 }

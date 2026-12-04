@@ -45,9 +45,9 @@ func (f *fakeSource) SaveTargets(context.Context, string, []load.Target) (bool, 
 
 func (f *fakeSource) SyncTargets(context.Context, string) error { return nil }
 
-func (f *fakeSource) Resync(context.Context) error { return nil }
+func (f *fakeSource) Resync(context.Context, func(string)) error { return nil }
 
-func (f *fakeSource) Sync(context.Context) (load.SyncReport, error) {
+func (f *fakeSource) Sync(context.Context, func(string)) (load.SyncReport, error) {
 	f.syncs++
 	return load.SyncReport{}, f.syncErr
 }

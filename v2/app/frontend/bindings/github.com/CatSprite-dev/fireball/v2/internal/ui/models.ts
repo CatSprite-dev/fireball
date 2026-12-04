@@ -503,6 +503,11 @@ export interface SyncStatus {
     "running": boolean;
 
     /**
+     * шаг идущего обновления: load.StepAccounts … load.StepRead; пусто — не идёт
+     */
+    "step": string;
+
+    /**
      * итог последней синхронизации в этом запуске: ok, offline, unauthorized, error; пусто — ещё не было
      */
     "result": string;

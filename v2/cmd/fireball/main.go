@@ -64,7 +64,7 @@ func run(logger *slog.Logger) error {
 	}
 
 	// Тот же путь, что у окна: брокер → база, потом данные из базы.
-	if _, err := loader.Sync(ctx); err != nil {
+	if _, err := loader.Sync(ctx, nil); err != nil {
 		logger.Warn("sync failed, using stored data", "error", err)
 	}
 	data, err := loader.Read(ctx)

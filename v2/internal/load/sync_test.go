@@ -47,7 +47,7 @@ func syncWith(t *testing.T, transport *fakeTransport) ([]string, error) {
 
 	l := New(st, "RUB", logger)
 	l.UseToken("token")
-	_, err = l.Sync(ctx)
+	_, err = l.Sync(ctx, nil)
 	return transport.methods, err
 }
 
@@ -71,7 +71,7 @@ func TestSyncWithoutToken(t *testing.T) {
 	if l.Connected() {
 		t.Fatal("без токена Connected = true")
 	}
-	if _, err := l.Sync(ctx); !errors.Is(err, ErrNoToken) {
+	if _, err := l.Sync(ctx, nil); !errors.Is(err, ErrNoToken) {
 		t.Fatalf("err = %v, want ErrNoToken", err)
 	}
 	if len(transport.methods) != 0 {
@@ -145,4 +145,36 @@ func TestBrokerErrors(t *testing.T) {
 			t.Errorf("%s: IsNetworkError = %v", tt.name, got)
 		}
 	}
+}
+
+// step вызывается перед каждым шагом Sync, по порядку; Resync проходит те же шаги во временной базе.
+func TestSyncSteps(t *testing.T) {
+	useTransport(t, &fakeTransport{respond: func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: http.Header{}}, nil
+	}})
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "fireball.db"), logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	l := New(st, "RUB", logger)
+	l.UseToken("token")
+
+	want := strings.Join([]string{StepAccounts, StepOperations, StepPortfolios, StepInstruments, StepExchange,
+		StepBonds, StepLogos, StepCandles, StepAccrued}, " ")
+	var steps []string
+	record := func(name string) { steps = append(steps, name) }
+	l.Sync(ctx, record)
+	if got := strings.Join(steps, " "); got != want {
+		t.Errorf("Sync: шаги %s, want %s", got, want)
+	}
+	steps = nil
+	l.Resync(ctx, record)
+	if got := strings.Join(steps, " "); got != want {
+		t.Errorf("Resync: шаги %s, want %s", got, want)
+	}
+	// nil допустим: шаги идут без вызова.
+	l.Sync(ctx, nil)
 }
