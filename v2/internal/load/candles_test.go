@@ -87,7 +87,7 @@ func TestDownloadCandlesConcurrent(t *testing.T) {
 	together := make(chan struct{})
 	var closeOnce sync.Once
 	sequential := false
-	useTransport(t, &fakeTransport{respond: func(r *http.Request) (*http.Response, error) {
+	transport := &fakeTransport{respond: func(r *http.Request) (*http.Response, error) {
 		var req struct {
 			InstrumentID string `json:"instrumentId"`
 		}
@@ -116,7 +116,7 @@ func TestDownloadCandlesConcurrent(t *testing.T) {
 			status, body = http.StatusBadRequest, `{"code":3,"message":"invalid argument","description":"30008"}`
 		}
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}}, nil
-	}})
+	}}
 
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -126,7 +126,7 @@ func TestDownloadCandlesConcurrent(t *testing.T) {
 	}
 	defer st.Close()
 	l := New(st, "RUB", logger)
-	l.UseToken("token")
+	useTransport(l, transport)
 
 	now := time.Date(2026, time.December, 3, 12, 0, 0, 0, time.UTC)
 	from := time.Date(2026, time.November, 20, 0, 0, 0, 0, time.UTC)

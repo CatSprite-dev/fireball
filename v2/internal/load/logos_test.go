@@ -22,9 +22,6 @@ func TestDownloadLogos(t *testing.T) {
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("png:" + r.URL.Path)), Header: http.Header{}}, nil
 	}}
-	saved := http.DefaultTransport
-	http.DefaultTransport = transport
-	t.Cleanup(func() { http.DefaultTransport = saved })
 
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -40,7 +37,7 @@ func TestDownloadLogos(t *testing.T) {
 	}
 
 	l := New(st, "RUB", logger)
-	l.UseToken("token")
+	useTransport(l, transport)
 	names := []string{"a.png", "b.png", "missing.png"}
 	if err := l.downloadLogos(ctx, names, now); err != nil {
 		t.Fatal(err)

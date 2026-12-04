@@ -41,41 +41,39 @@ type Client struct {
 	backoffBase time.Duration
 }
 
-func New(token string, logger *slog.Logger) *Client {
-	return &Client{
+// Option — настройка клиента в New.
+type Option func(*Client)
+
+// WithTransport — ходить через rt вместо connectTransport (тесты подставляют брокера).
+func WithTransport(rt http.RoundTripper) Option {
+	return func(c *Client) { c.httpClient.Transport = rt }
+}
+
+func New(token string, logger *slog.Logger, opts ...Option) *Client {
+	c := &Client{
 		baseURL:     "https://invest-public-api.tbank.ru/rest/tinkoff.public.invest.api.contract.v1",
 		token:       token,
-		httpClient:  &http.Client{Timeout: 30 * time.Second, Transport: transport{}},
+		httpClient:  &http.Client{Timeout: 30 * time.Second, Transport: connectTransport},
 		limiter:     NewLimiter(),
 		logger:      logger.With("component", "tinvest"),
 		semaphore:   make(chan struct{}, 10), // не больше 10 запросов одновременно
 		backoffBase: baseBackoff,
 	}
+	for _, opt := range opts {
+		opt(c)
+	}
+	return c
 }
 
-// stdTransport — http.DefaultTransport при запуске; connectTransport — его копия с connectTimeout
-// на соединение и TLS. Общий Timeout клиента (30 с) остаётся для больших ответов.
-var (
-	stdTransport     = http.DefaultTransport
-	connectTransport = newConnectTransport()
-)
+// connectTransport — стандартный транспорт Go с connectTimeout на соединение и TLS, общий для всех
+// клиентов (один пул соединений). Общий Timeout клиента (30 с) остаётся для больших ответов.
+var connectTransport = newConnectTransport()
 
 func newConnectTransport() *http.Transport {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.DialContext = (&net.Dialer{Timeout: connectTimeout}).DialContext
 	t.TLSHandshakeTimeout = connectTimeout
 	return t
-}
-
-// transport — connectTransport, а если http.DefaultTransport подменён (так тесты load подставляют
-// брокера), то он: подмена может случиться и после создания клиента, поэтому решается на каждом запросе.
-type transport struct{}
-
-func (transport) RoundTrip(r *http.Request) (*http.Response, error) {
-	if http.DefaultTransport != stdTransport {
-		return http.DefaultTransport.RoundTrip(r)
-	}
-	return connectTransport.RoundTrip(r)
 }
 
 func (c *Client) DoRequest(ctx context.Context, method string, payload any) ([]byte, error) {

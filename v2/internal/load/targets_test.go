@@ -92,9 +92,6 @@ func TestSyncTargets(t *testing.T) {
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}}, nil
 	}}
-	saved := http.DefaultTransport
-	http.DefaultTransport = transport
-	t.Cleanup(func() { http.DefaultTransport = saved })
 
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -138,7 +135,7 @@ func TestSyncTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	l.UseToken("token")
+	useTransport(l, transport)
 	if err := l.SyncTargets(ctx, "acc1"); err != nil {
 		t.Fatal(err)
 	}

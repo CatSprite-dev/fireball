@@ -138,12 +138,12 @@ func TestRetryOnConnectionDrop(t *testing.T) {
 }
 
 // toServer отправляет любой запрос клиента (и к CDN логотипов) на тестовый сервер.
-type toServer struct{ host string }
+type toServer struct{ server *httptest.Server }
 
 func (s toServer) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
-	r.URL.Scheme, r.URL.Host = "http", s.host
-	return http.DefaultTransport.RoundTrip(r)
+	r.URL.Scheme, r.URL.Host = "http", strings.TrimPrefix(s.server.URL, "http://")
+	return s.server.Client().Transport.RoundTrip(r)
 }
 
 // Запросов API и логотипов через один клиент одновременно не больше 10 — и все 10 мест заняты.
@@ -163,9 +163,8 @@ func TestConcurrencyLimit(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	c := New("test-token", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	c := New("test-token", slog.New(slog.NewTextHandler(io.Discard, nil)), WithTransport(toServer{server: server}))
 	c.baseURL = server.URL + "/rest/test.v1"
-	c.httpClient = &http.Client{Transport: toServer{host: strings.TrimPrefix(server.URL, "http://")}}
 
 	ctx := context.Background()
 	errs := make(chan error, 40)
@@ -199,17 +198,16 @@ func TestConnectErrorAttempts(t *testing.T) {
 	addr := listener.Addr().String()
 	listener.Close()
 
-	c := New("test-token", slog.New(slog.NewTextHandler(io.Discard, nil)))
-	c.baseURL = "http://" + addr + "/rest/test.v1"
-	c.backoffBase = time.Millisecond
 	tr := connectTransport.Clone()
-	c.httpClient.Transport = tr
 	var dials atomic.Int32
 	dial := tr.DialContext
 	tr.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 		dials.Add(1)
 		return dial(ctx, network, address)
 	}
+	c := New("test-token", slog.New(slog.NewTextHandler(io.Discard, nil)), WithTransport(tr))
+	c.baseURL = "http://" + addr + "/rest/test.v1"
+	c.backoffBase = time.Millisecond
 
 	if _, err := c.GetAccounts(context.Background(), AccountStatusAll); err == nil {
 		t.Fatal("ошибки нет, want «не соединились»")

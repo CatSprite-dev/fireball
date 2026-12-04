@@ -33,9 +33,6 @@ func (f *fakeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func syncWith(t *testing.T, transport *fakeTransport) ([]string, error) {
 	t.Helper()
-	saved := http.DefaultTransport
-	http.DefaultTransport = transport
-	t.Cleanup(func() { http.DefaultTransport = saved })
 
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -46,7 +43,7 @@ func syncWith(t *testing.T, transport *fakeTransport) ([]string, error) {
 	t.Cleanup(func() { st.Close() })
 
 	l := New(st, "RUB", logger)
-	l.UseToken("token")
+	useTransport(l, transport)
 	_, err = l.Sync(ctx, nil)
 	return transport.methods, err
 }
@@ -55,9 +52,6 @@ func TestSyncWithoutToken(t *testing.T) {
 	transport := &fakeTransport{respond: func(*http.Request) (*http.Response, error) {
 		return nil, errors.New("сеть не должна вызываться")
 	}}
-	saved := http.DefaultTransport
-	http.DefaultTransport = transport
-	t.Cleanup(func() { http.DefaultTransport = saved })
 
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -68,6 +62,7 @@ func TestSyncWithoutToken(t *testing.T) {
 	defer st.Close()
 
 	l := New(st, "RUB", logger)
+	l.transport = transport
 	if l.Connected() {
 		t.Fatal("без токена Connected = true")
 	}
@@ -149,9 +144,9 @@ func TestBrokerErrors(t *testing.T) {
 
 // step вызывается перед каждым шагом Sync, по порядку; Resync проходит те же шаги во временной базе.
 func TestSyncSteps(t *testing.T) {
-	useTransport(t, &fakeTransport{respond: func(*http.Request) (*http.Response, error) {
+	transport := &fakeTransport{respond: func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: http.Header{}}, nil
-	}})
+	}}
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "fireball.db"), logger)
@@ -160,7 +155,7 @@ func TestSyncSteps(t *testing.T) {
 	}
 	defer st.Close()
 	l := New(st, "RUB", logger)
-	l.UseToken("token")
+	useTransport(l, transport)
 
 	want := strings.Join([]string{StepAccounts, StepOperations, StepPortfolios, StepInstruments, StepExchange,
 		StepBonds, StepLogos, StepCandles, StepAccrued}, " ")

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"sync/atomic"
 	"time"
 
@@ -30,6 +31,10 @@ type Loader struct {
 	st     *store.Store
 	base   string
 	logger *slog.Logger
+
+	// transport — через что клиент брокера ходит в сеть; nil — транспорт tinvest по умолчанию.
+	// Задают только тесты пакета: подставляют брокера.
+	transport http.RoundTripper
 }
 
 // New — загрузчик над базой с базовой валютой base. Клиента брокера нет, пока не вызван
@@ -41,18 +46,26 @@ func New(store *store.Store, base string, logger *slog.Logger) *Loader {
 // UseToken задаёт клиент брокера с уже проверенным раньше токеном, без запроса к брокеру:
 // при старте без сети сохранённый токен не должен считаться неподходящим.
 func (l *Loader) UseToken(token string) {
-	l.client.Store(tinvest.New(token, l.logger))
+	l.client.Store(l.newClient(token))
 }
 
 // Connect проверяет токен пробным запросом счетов и при успехе задаёт клиент брокера.
 // При ошибке прежний клиент (если был) остаётся.
 func (l *Loader) Connect(ctx context.Context, token string) error {
-	client := tinvest.New(token, l.logger)
+	client := l.newClient(token)
 	if _, err := client.GetAccounts(ctx, tinvest.AccountStatusAll); err != nil {
 		return fmt.Errorf("check token: %w", err)
 	}
 	l.client.Store(client)
 	return nil
+}
+
+// newClient — клиент брокера с токеном token, через transport, если он задан.
+func (l *Loader) newClient(token string) *tinvest.Client {
+	if l.transport == nil {
+		return tinvest.New(token, l.logger)
+	}
+	return tinvest.New(token, l.logger, tinvest.WithTransport(l.transport))
 }
 
 // Connected — задан ли клиент брокера.

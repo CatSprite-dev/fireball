@@ -38,9 +38,6 @@ func TestSyncExchange(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusBadRequest, Header: http.Header{},
 			Body: io.NopCloser(strings.NewReader(`{"code":3,"message":"invalid request","description":"30001"}`))}, nil
 	}}
-	saved := http.DefaultTransport
-	http.DefaultTransport = transport
-	t.Cleanup(func() { http.DefaultTransport = saved })
 
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -59,7 +56,7 @@ func TestSyncExchange(t *testing.T) {
 	}
 
 	l := New(st, "RUB", logger)
-	l.UseToken("token")
+	useTransport(l, transport)
 	err = l.syncExchange(ctx)
 	if err == nil || !strings.Contains(err.Error(), "exchange bond") {
 		t.Fatalf("err = %v, want ошибку списка облигаций", err)

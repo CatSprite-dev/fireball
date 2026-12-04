@@ -89,9 +89,6 @@ func TestDownloadBondCards(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{},
 			Body: io.NopCloser(strings.NewReader(`{"instrument":{"uid":"m-1","assetUid":"m","ticker":"RU000A103HT3","nominal":{"currency":"usd","units":"0","nano":0}}}`))}, nil
 	}}
-	saved := http.DefaultTransport
-	http.DefaultTransport = transport
-	t.Cleanup(func() { http.DefaultTransport = saved })
 
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -101,7 +98,7 @@ func TestDownloadBondCards(t *testing.T) {
 	}
 	defer st.Close()
 	l := New(st, "RUB", logger)
-	l.UseToken("token")
+	useTransport(l, transport)
 
 	// В книге три облигации: «r» — валюта уже известна из справочника, её не запрашиваем;
 	// «m» — погашена, нет в справочнике; «gone» — брокер её не знает.
