@@ -101,8 +101,7 @@ func (s *PortfolioService) run(ctx context.Context, resync bool) {
 }
 
 // sync — обычная синхронизация или, при resync, полная перекачка. После удачной перекачки докачивается
-// то, чего не хватает целям Пропорций: во временной базе целей не было. Её ошибка перекачку не отменяет,
-// как при сохранении целей.
+// то, чего не хватает целям Пропорций: во временной базе целей не было. Её ошибка перекачку не отменяет.
 func (s *PortfolioService) sync(ctx context.Context, resync bool) error {
 	if !resync {
 		_, err := s.source.Sync(ctx)
@@ -111,14 +110,12 @@ func (s *PortfolioService) sync(ctx context.Context, resync bool) error {
 	if err := s.source.Resync(ctx); err != nil {
 		return err
 	}
-	s.targeting.Lock()
-	defer s.targeting.Unlock()
 	accounts, err := s.source.TargetAccounts(ctx)
 	if err != nil {
 		s.logger.Warn("targets sync skipped, accounts with targets not read", "error", err)
 	}
 	for _, accountID := range accounts {
-		if err := s.source.SyncTargets(ctx, accountID, nil); err != nil {
+		if err := s.source.SyncTargets(ctx, accountID); err != nil {
 			s.logger.Warn("targets sync failed, using stored data", "error", err)
 		}
 	}

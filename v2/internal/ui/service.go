@@ -27,17 +27,17 @@ const EventSyncStatus = "sync:status"
 // не прошли; удачной синхронизацию делает err == nil), Read собирает данные из базы,
 // Resync скачивает всё заново во временную базу и подменяет ею рабочую, только если прошли все шаги.
 // Connect проверяет токен и подключает брокера; Connected — подключён ли он.
-// SaveTargets заменяет цели Пропорций счёта и возвращает добавленные инструменты; SyncTargets докачивает
-// только то, чего им не хватает, и свечи добавленных по сегодняшний день;
-// TargetAccounts — счета, у которых в базе есть цели.
+// SaveTargets заменяет цели Пропорций счёта и говорит, нужен ли обычный Sync, чтобы цены добавленных
+// бумаг обновлялись вместе с остальными; SyncTargets докачивает только то, чего не хватает целям счёта
+// (после Resync); TargetAccounts — счета, у которых в базе есть цели.
 type Source interface {
 	Sync(ctx context.Context) (load.SyncReport, error)
 	Resync(ctx context.Context) error
 	Read(ctx context.Context) (*load.Data, error)
 	Connect(ctx context.Context, token string) error
 	Connected() bool
-	SaveTargets(ctx context.Context, accountID string, targets []load.Target) ([]string, error)
-	SyncTargets(ctx context.Context, accountID string, added []string) error
+	SaveTargets(ctx context.Context, accountID string, targets []load.Target) (needSync bool, err error)
+	SyncTargets(ctx context.Context, accountID string) error
 	TargetAccounts(ctx context.Context) ([]string, error)
 }
 
@@ -55,8 +55,7 @@ type PortfolioService struct {
 
 	// lifetime — ctx из ServiceStartup: живёт, пока открыто приложение. На нём идёт фоновая
 	// загрузка после SetToken: ctx вызова из окна отменяется, как только метод вернул ответ.
-	lifetime  atomic.Pointer[context.Context]
-	targeting sync.Mutex // одна докачка для целей за раз; с обновлением не связана
+	lifetime atomic.Pointer[context.Context]
 
 	// Обновление (Sync → Read) — одно за раз: syncing — идёт ли оно; новое, пока идёт, не запускается.
 	// again — после текущего обновления сразу запустить ещё одно (новый токен из SetToken).
@@ -65,7 +64,7 @@ type PortfolioService struct {
 	statusMu sync.Mutex
 	status   syncResult // итог последней синхронизации в этом запуске
 
-	// Снимки собирают и refresh, и докачка для целей, одновременно. Read, начатый позже, видит в базе
+	// Снимки собирают и refresh, и сохранение целей без синхронизации, одновременно. Read, начатый позже, видит в базе
 	// всё, что видел начатый раньше: поэтому снимок подменяется, только если его Read начат позже
 	// уже показанного (номер reads), иначе медленный старый Read затёр бы новые цели.
 	reads      atomic.Int64

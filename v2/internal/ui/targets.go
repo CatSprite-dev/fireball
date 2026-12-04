@@ -33,10 +33,12 @@ type Target struct {
 	Kind     string `json:"kind"`     // share, bond, etf
 }
 
-// SetTargets сохраняет цели счёта accountID целиком, в их порядке, и в фоне докачивает то, чего им
-// не хватает (свечи, курсы, логотипы), и собирает новые данные — окно получит data:updated.
-// Каждая доля — от 0 до 100; сумма не проверяется: человек может быть в середине ввода.
-// Ошибка — текстом для окна. Обычное обновление не ждёт и не мешает.
+// SetTargets сохраняет цели счёта accountID целиком, в их порядке, и в фоне собирает новые данные — окно
+// получит data:updated. Если добавлена бумага, цены которой обычное обновление не обновляет (needSync
+// из SaveTargets), и брокер подключён, запускается обычное обновление (как в SetToken: если оно уже идёт,
+// после него ещё одно) — так цены всех целей одного возраста. Иначе только сборка без сети:
+// без брокера у новой бумаги «нет цены». Каждая доля — от 0 до 100; сумма не проверяется: человек может
+// быть в середине ввода. Ошибка — текстом для окна. Обычное обновление не ждёт.
 func (s *PortfolioService) SetTargets(ctx context.Context, accountID string, targets []TargetInput) error {
 	list, err := checkTargets(targets)
 	if err != nil {
@@ -47,12 +49,21 @@ func (s *PortfolioService) SetTargets(ctx context.Context, accountID string, tar
 			return errors.New("Нет такого счёта")
 		}
 	}
-	added, err := s.source.SaveTargets(ctx, accountID, list)
+	needSync, err := s.source.SaveTargets(ctx, accountID, list)
 	if err != nil {
 		s.logger.Error("save targets failed", "error", err)
 		return errors.New("Не удалось сохранить цели")
 	}
-	go s.refreshTargets(s.background(), accountID, added)
+	if needSync && s.source.Connected() {
+		s.again.Store(true)
+		go s.refresh(s.background())
+		return nil
+	}
+	go func(ctx context.Context) {
+		if err := s.publish(ctx); err != nil {
+			s.logger.Error("read failed, keeping previous data", "error", err)
+		}
+	}(s.background())
 	return nil
 }
 
@@ -76,19 +87,6 @@ func checkTargets(targets []TargetInput) ([]load.Target, error) {
 		list = append(list, load.Target{Key: t.Key, UID: t.UID, Weight: weight})
 	}
 	return list, nil
-}
-
-// refreshTargets докачивает недостающее для целей счёта (added — добавленные сохранением) и собирает новые данные.
-// Без брокера или сети данные всё равно собираются: цели видны, цены появятся после Sync.
-func (s *PortfolioService) refreshTargets(ctx context.Context, accountID string, added []string) {
-	s.targeting.Lock()
-	defer s.targeting.Unlock()
-	if err := s.source.SyncTargets(ctx, accountID, added); err != nil && !errors.Is(err, load.ErrNoToken) {
-		s.logger.Warn("targets sync failed, using stored data", "error", err)
-	}
-	if err := s.publish(ctx); err != nil {
-		s.logger.Error("read failed, keeping previous data", "error", err)
-	}
 }
 
 // Targets — цели счёта accountID в сохранённом порядке. После SetTargets новые цели видны,

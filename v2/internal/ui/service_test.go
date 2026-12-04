@@ -17,14 +17,16 @@ import (
 )
 
 // fakeSource — источник без сети: Read отдаёт данные со счетами из accounts;
-// Connect подключает, если connectErr пустой.
+// Connect подключает, если connectErr пустой; SaveTargets возвращает needSync.
 type fakeSource struct {
 	syncErr    error
 	readErr    error
 	connectErr error
 	connected  bool
+	needSync   bool
 	accounts   []string
 	syncs      int
+	reads      int
 }
 
 func (f *fakeSource) Connect(context.Context, string) error {
@@ -37,11 +39,11 @@ func (f *fakeSource) Connect(context.Context, string) error {
 
 func (f *fakeSource) Connected() bool { return f.connected }
 
-func (f *fakeSource) SaveTargets(context.Context, string, []load.Target) ([]string, error) {
-	return nil, nil
+func (f *fakeSource) SaveTargets(context.Context, string, []load.Target) (bool, error) {
+	return f.needSync, nil
 }
 
-func (f *fakeSource) SyncTargets(context.Context, string, []string) error { return nil }
+func (f *fakeSource) SyncTargets(context.Context, string) error { return nil }
 
 func (f *fakeSource) Resync(context.Context) error { return nil }
 
@@ -53,6 +55,7 @@ func (f *fakeSource) Sync(context.Context) (load.SyncReport, error) {
 func (f *fakeSource) TargetAccounts(context.Context) ([]string, error) { return nil, nil }
 
 func (f *fakeSource) Read(context.Context) (*load.Data, error) {
+	f.reads++
 	if f.readErr != nil {
 		return nil, f.readErr
 	}

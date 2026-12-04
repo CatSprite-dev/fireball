@@ -25,13 +25,16 @@ type Target struct {
 // Пропорциям нужна только последняя цена, история с первой операции не нужна.
 const targetHistory = 10
 
-// SaveTargets заменяет цели счёта accountID целиком, в их порядке. Возвращает добавленные этим сохранением
-// инструменты (uid, которых не было в прежних целях счёта), по возрастанию: их свечи могут быть старыми,
-// SyncTargets докачивает их по сегодняшний день.
-func (l *Loader) SaveTargets(ctx context.Context, accountID string, targets []Target) ([]string, error) {
+// SaveTargets заменяет цели счёта accountID целиком, в их порядке. needSync — среди добавленных этим
+// сохранением инструментов (uid, которых не было в прежних целях счёта) есть незнакомые: их свечи
+// или курс валюты их цены обычный Sync не обновлял (unknownTargets по книге и целям до записи).
+// Тогда цены добавленных и остальных разного возраста, нужен обычный Sync. Без добавленных книга не читается.
+// Проверка не удалась (книга, справочник биржи) — Warn в лог и needSync = true: цели всё равно сохраняются,
+// а лишний Sync лучше старых цен.
+func (l *Loader) SaveTargets(ctx context.Context, accountID string, targets []Target) (needSync bool, err error) {
 	prev, err := l.st.Targets(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("read targets: %w", err)
+		return false, fmt.Errorf("read targets: %w", err)
 	}
 	was := make(map[string]bool)
 	for _, row := range prev {
@@ -47,11 +50,53 @@ func (l *Loader) SaveTargets(ctx context.Context, accountID string, targets []Ta
 			added = append(added, t.UID)
 		}
 	}
-	if err := l.st.SaveTargets(ctx, accountID, rows); err != nil {
-		return nil, fmt.Errorf("save targets: %w", err)
+	if len(added) > 0 {
+		if needSync, err = l.unknownTargets(ctx, added); err != nil {
+			l.logger.Warn("targets check failed, sync needed", "error", err)
+			needSync = true
+		}
 	}
-	slices.Sort(added)
-	return added, nil
+	if err := l.st.SaveTargets(ctx, accountID, rows); err != nil {
+		return false, fmt.Errorf("save targets: %w", err)
+	}
+	return needSync, nil
+}
+
+// unknownTargets — есть ли среди uids инструмент, чьи свечи или курс валюты цены (не base) обычный Sync
+// при нынешней базе не обновляет: его нет в candleUIDs и targetCandleUIDs книги.
+func (l *Loader) unknownTargets(ctx context.Context, uids []string) (bool, error) {
+	b, err := l.readBook(ctx)
+	if err != nil {
+		return false, fmt.Errorf("read book: %w", err)
+	}
+	known := make(map[string]bool)
+	for _, uid := range append(b.candleUIDs(l.base), b.targetCandleUIDs(l.base)...) {
+		known[uid] = true
+	}
+	for _, uid := range uids {
+		if !known[uid] {
+			return true, nil
+		}
+		item, ok, err := l.st.ExchangeItem(ctx, uid)
+		if err != nil {
+			return false, fmt.Errorf("read exchange item: %w", err)
+		}
+		if !ok {
+			continue
+		}
+		entry, err := exchangeEntry(item)
+		if err != nil {
+			return false, err
+		}
+		code := priceCurrency(entry)
+		if code == "" || code == l.base {
+			continue
+		}
+		if instrument, ok := b.cur.Exchange[code]; ok && !known[instrument.UID] {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // readTargets — цели по счетам и карточки их инструментов из справочника биржи: uid → бумага.
@@ -177,11 +222,10 @@ func (l *Loader) TargetAccounts(ctx context.Context) ([]string, error) {
 }
 
 // SyncTargets докачивает только то, чего не хватает целям счёта accountID: свечи их инструментов
-// и курсы их валют, которые ещё ни разу не качались (за targetHistory дней), и логотипы. Инструменты added
-// (добавлены в цели последним SaveTargets) и курсы валют их цен докачиваются от synced_to по сегодняшний
-// день: свечи могли остаться с утра или с тех пор, как бумагу убрали из целей, а цена лота — свеча × курс. Остальные шаги Sync не запускаются:
-// уже скачанное обновит обычный Sync.
-func (l *Loader) SyncTargets(ctx context.Context, accountID string, added []string) error {
+// и курсы их валют, которые ещё ни разу не качались (за targetHistory дней), и логотипы.
+// Остальные шаги Sync не запускаются: уже скачанное обновит обычный Sync. Нужен после Resync:
+// во временной базе целей не было.
+func (l *Loader) SyncTargets(ctx context.Context, accountID string) error {
 	if !l.Connected() {
 		return ErrNoToken
 	}
@@ -203,30 +247,14 @@ func (l *Loader) SyncTargets(ctx context.Context, accountID string, added []stri
 	if err != nil {
 		return err
 	}
-	var uids []string
+	var missing []string
 	for _, uid := range b.targetCandleUIDs(l.base) {
 		if _, ok := syncedTo[uid]; !ok {
-			uids = append(uids, uid)
+			missing = append(missing, uid)
 		}
 	}
-	for _, uid := range added {
-		refresh := []string{uid}
-		if entry, ok := entries[uid]; ok {
-			if code := priceCurrency(entry); code != "" && code != l.base {
-				if instrument, ok := cur.Exchange[code]; ok {
-					refresh = append(refresh, instrument.UID)
-				}
-			}
-		}
-		for _, uid := range refresh {
-			if !slices.Contains(uids, uid) {
-				uids = append(uids, uid)
-			}
-		}
-	}
-	slices.Sort(uids)
 	now := time.Now()
-	candlesErr := l.downloadCandles(ctx, candleRequests(uids, recentStart(now), syncedTo), now)
+	candlesErr := l.downloadCandles(ctx, candleRequests(missing, recentStart(now), nil), now)
 	logosErr := l.downloadLogos(ctx, b.targetLogos(), now)
 	return errors.Join(candlesErr, logosErr)
 }

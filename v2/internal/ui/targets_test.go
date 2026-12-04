@@ -48,14 +48,14 @@ func (f *slowSource) Read(context.Context) (*load.Data, error) {
 func (f *slowSource) Connect(context.Context, string) error { return nil }
 func (f *slowSource) Connected() bool                       { return true }
 
-func (f *slowSource) SaveTargets(_ context.Context, _ string, targets []load.Target) ([]string, error) {
+func (f *slowSource) SaveTargets(_ context.Context, _ string, targets []load.Target) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.targets = targets
-	return nil, nil
+	return false, nil
 }
 
-func (f *slowSource) SyncTargets(_ context.Context, accountID string, _ []string) error {
+func (f *slowSource) SyncTargets(_ context.Context, accountID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.synced = append(f.synced, accountID)
@@ -85,14 +85,14 @@ func TestSetTargetsDoesNotWaitRefresh(t *testing.T) {
 		return got[0].Weight
 	}
 
-	// большой refresh повис в Sync; цели сохраняются и показываются, не дожидаясь его.
+	// большой refresh повис в Sync; цели сохраняются и показываются, не дожидаясь его, без докачки.
 	refreshed := make(chan struct{})
 	go func() { s.refresh(ctx); close(refreshed) }()
 	if err := s.SetTargets(ctx, "acc", []TargetInput{{Key: "sber", UID: "sber-uid", Weight: "60"}}); err != nil {
 		t.Fatal(err)
 	}
 	wait("после SetTargets")
-	if weight() != "60" || len(src.synced) != 1 || src.synced[0] != "acc" {
+	if weight() != "60" || len(src.synced) != 0 {
 		t.Fatalf("доля %s, докачка для %v", weight(), src.synced)
 	}
 
@@ -119,5 +119,63 @@ func TestSetTargetsDoesNotWaitRefresh(t *testing.T) {
 	<-refreshed
 	if got := weight(); got != "100" {
 		t.Errorf("после медленного старого Read доля %s, want 100", got)
+	}
+}
+
+// SetTargets по needSync из SaveTargets: знакомые бумаги — только сборка из базы, без сети;
+// незнакомая при подключённом брокере — обычное обновление; без брокера — только сборка.
+func TestSetTargetsNeedSync(t *testing.T) {
+	cases := []struct {
+		name      string
+		needSync  bool
+		connected bool
+		syncs     int
+	}{
+		{"знакомые", false, true, 0},
+		{"незнакомая", true, true, 1},
+		{"незнакомая без брокера", true, false, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			src := &fakeSource{accounts: []string{"acc"}, needSync: c.needSync, connected: c.connected}
+			s := NewPortfolioService(src, func(string) error { return nil }, "RUB", slog.New(slog.NewTextHandler(io.Discard, nil)))
+			updates := make(chan struct{}, 10)
+			s.notify = func() { updates <- struct{}{} }
+			if err := s.SetTargets(context.Background(), "acc", []TargetInput{{Key: "sber", UID: "sber-uid", Weight: "100"}}); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-updates:
+			case <-time.After(time.Second):
+				t.Fatal("данные не обновились")
+			}
+			waitIdle(t, s)
+			if src.syncs != c.syncs || src.reads != 1 {
+				t.Errorf("синхронизаций %d, сборок %d; want %d и 1", src.syncs, src.reads, c.syncs)
+			}
+		})
+	}
+}
+
+// Незнакомая бумага, пока идёт обновление: после него сразу ещё одно, иначе её цена осталась бы старой.
+func TestSetTargetsDuringRefresh(t *testing.T) {
+	src := &gateSource{gate: make(chan struct{}), needSync: true}
+	s, _ := newGateService(src)
+	if !s.Refresh() {
+		t.Fatal("обновление не запустилось")
+	}
+	for src.count() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	if err := s.SetTargets(context.Background(), "acc", []TargetInput{{Key: "sber", UID: "sber-uid", Weight: "100"}}); err != nil {
+		t.Fatal(err)
+	}
+	close(src.gate)
+	deadline := time.Now().Add(time.Second)
+	for src.count() < 2 || s.SyncStatus().Running {
+		if time.Now().After(deadline) {
+			t.Fatalf("синхронизаций %d, want 2", src.count())
+		}
+		time.Sleep(time.Millisecond)
 	}
 }

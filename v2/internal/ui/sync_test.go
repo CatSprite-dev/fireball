@@ -18,7 +18,7 @@ import (
 )
 
 // gateSource — источник, у которого Sync ждёт, пока не закроют gate, и возвращает err; Resync
-// возвращает resyncErr, SyncTargets — targetsErr; счета с целями в базе — targetAccounts.
+// возвращает resyncErr, SyncTargets — targetsErr, SaveTargets — needSync; счета с целями в базе — targetAccounts.
 // calls — по порядку: sync, resync, targets <счёт>, read.
 type gateSource struct {
 	mu             sync.Mutex
@@ -27,6 +27,7 @@ type gateSource struct {
 	resyncErr      error
 	targetsErr     error
 	targetAccounts []string
+	needSync       bool
 	syncs          int
 	calls          []string
 	synced         time.Time
@@ -53,7 +54,7 @@ func (f *gateSource) Resync(context.Context) error {
 	return f.resyncErr
 }
 
-func (f *gateSource) SyncTargets(_ context.Context, accountID string, _ []string) error {
+func (f *gateSource) SyncTargets(_ context.Context, accountID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "targets "+accountID)
@@ -74,8 +75,8 @@ func (f *gateSource) log() string {
 }
 func (f *gateSource) Connect(context.Context, string) error { return nil }
 func (f *gateSource) Connected() bool                       { return true }
-func (f *gateSource) SaveTargets(context.Context, string, []load.Target) ([]string, error) {
-	return nil, nil
+func (f *gateSource) SaveTargets(context.Context, string, []load.Target) (bool, error) {
+	return f.needSync, nil
 }
 
 func (f *gateSource) count() int {

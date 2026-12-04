@@ -1,6 +1,7 @@
 package load
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -138,7 +139,7 @@ func TestSyncTargets(t *testing.T) {
 	}
 
 	l.UseToken("token")
-	if err := l.SyncTargets(ctx, "acc1", nil); err != nil {
+	if err := l.SyncTargets(ctx, "acc1"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -160,7 +161,7 @@ func TestSyncTargets(t *testing.T) {
 
 	// второй раз докачивать нечего.
 	transport.methods, candles = nil, nil
-	if err := l.SyncTargets(ctx, "acc1", nil); err != nil {
+	if err := l.SyncTargets(ctx, "acc1"); err != nil {
 		t.Fatal(err)
 	}
 	if len(transport.methods) != 0 {
@@ -168,26 +169,9 @@ func TestSyncTargets(t *testing.T) {
 	}
 }
 
-func TestSyncTargetsAdded(t *testing.T) {
-	var mu sync.Mutex
-	var candles []string
-	transport := &fakeTransport{respond: func(r *http.Request) (*http.Response, error) {
-		var req struct {
-			InstrumentID string    `json:"instrumentId"`
-			From         time.Time `json:"from"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			t.Errorf("decode: %v", err)
-		}
-		mu.Lock()
-		candles = append(candles, req.InstrumentID+" "+series.Day(req.From).Format(time.DateOnly))
-		mu.Unlock()
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"candles":[]}`)), Header: http.Header{}}, nil
-	}}
-	saved := http.DefaultTransport
-	http.DefaultTransport = transport
-	t.Cleanup(func() { http.DefaultTransport = saved })
-
+// SaveTargets: needSync — только если среди добавленных есть бумага, которую обычный Sync не обновляет:
+// ни её, ни курс валюты её цены нет в книге и в целях до сохранения. Без сети.
+func TestSaveTargetsNeedSync(t *testing.T) {
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "fireball.db"), logger)
@@ -195,69 +179,151 @@ func TestSyncTargetsAdded(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	today := series.Day(time.Now())
-	date := func(d time.Time) string { return d.Format(time.DateOnly) }
+	now := time.Now()
 
-	// "yuan" торгуется в юанях: курс — биржевой инструмент CNYRUB_TOM.
-	cny := tinvest.Currency{UID: "cny-tom", Ticker: "CNYRUB_TOM", ClassCode: "CETS", IsoCurrencyName: "cny", Nominal: tinvest.MoneyValue{Currency: "cny", Units: "1"}}
-	if err := saveInstrumentsOf(ctx, st, kindCurrency, []tinvest.Currency{cny}, func(c tinvest.Currency) string { return c.UID }, time.Now()); err != nil {
+	raw, _ := json.Marshal(tinvest.Account{ID: "acc", Type: "ACCOUNT_TYPE_TINKOFF", Status: string(tinvest.AccountStatusOpen)})
+	if err := st.SaveAccounts(ctx, []store.Account{{ID: "acc", Raw: raw}}); err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := json.Marshal(tinvest.Share{UID: "yuan", AssetUID: "yuan-key", Ticker: "YUAN", Lot: 1, Currency: "cny"})
-	if err := st.ReplaceExchange(ctx, ExchangeShare, []store.ExchangeItem{{UID: "yuan", Raw: raw, FetchedAt: time.Now()}}); err != nil {
+	if err := st.SavePortfolios(ctx, []store.Portfolio{{AccountID: "acc", Raw: []byte(`{}`)}}); err != nil {
 		t.Fatal(err)
 	}
-	// "kept" уже в целях; "month" и "yuan" убрали месяц назад, "today" — сегодня утром, "fresh" не качали никогда.
-	if err := st.SaveTargets(ctx, "acc", []store.Target{{Key: "kept-key", UID: "kept", Weight: "100"}}); err != nil {
-		t.Fatal(err)
+	// "held" держим, "sold" купили и продали целиком; "yuan" купили за рубли, а на бирже он
+	// торгуется в юанях: сам инструмент Sync обновляет, курс CNY книге не нужен.
+	day := time.Date(2026, time.March, 2, 10, 0, 0, 0, time.UTC)
+	op := func(id, typ, uid, payment string) store.Operation {
+		raw, _ := json.Marshal(tinvest.Operation{
+			ID: id, State: "OPERATION_STATE_EXECUTED", Type: typ, Date: day, QuantityDone: "1",
+			Payment:       tinvest.MoneyValue{Currency: "rub", Units: payment},
+			InstrumentUID: uid, AssetUID: uid + "-key", InstrumentKind: "INSTRUMENT_TYPE_SHARE", InstrumentType: "share",
+		})
+		return store.Operation{AccountID: "acc", ID: id, Date: day, Raw: raw}
 	}
-	month := today.AddDate(0, -1, 0)
-	if err := st.SaveSyncStates(ctx, []store.SyncState{
-		{Source: candlesSource, Key: "kept", SyncedTo: date(today.AddDate(0, 0, -3))},
-		{Source: candlesSource, Key: "month", SyncedTo: date(month)},
-		{Source: candlesSource, Key: "today", SyncedTo: date(today)},
-		{Source: candlesSource, Key: "yuan", SyncedTo: date(month)},
-		{Source: candlesSource, Key: "cny-tom", SyncedTo: date(month)},
+	if err := st.SaveOperations(ctx, []store.Operation{
+		op("1", "OPERATION_TYPE_BUY", "held", "-100"),
+		op("2", "OPERATION_TYPE_BUY", "sold", "-100"),
+		op("3", "OPERATION_TYPE_SELL", "sold", "110"),
+		op("4", "OPERATION_TYPE_BUY", "yuan", "-100"),
 	}); err != nil {
 		t.Fatal(err)
 	}
+	cny := tinvest.Currency{UID: "cny-tom", Ticker: "CNYRUB_TOM", ClassCode: "CETS", IsoCurrencyName: "cny", Nominal: tinvest.MoneyValue{Currency: "cny", Units: "1"}}
+	if err := saveInstrumentsOf(ctx, st, kindCurrency, []tinvest.Currency{cny}, func(c tinvest.Currency) string { return c.UID }, now); err != nil {
+		t.Fatal(err)
+	}
+	share := func(uid, currency string) store.ExchangeItem {
+		raw, _ := json.Marshal(tinvest.Share{UID: uid, AssetUID: uid + "-key", Ticker: uid, Lot: 1, Currency: currency})
+		return store.ExchangeItem{UID: uid, Raw: raw, FetchedAt: now}
+	}
+	if err := st.ReplaceExchange(ctx, ExchangeShare, []store.ExchangeItem{
+		share("held", "rub"), share("sold", "rub"), share("other", "rub"), share("fresh", "rub"), share("yuan", "cny"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// "other" — цель другого счёта: её свечи обновляет Sync.
+	if err := st.SaveTargets(ctx, "acc2", []store.Target{{Key: "other-key", UID: "other", Weight: "100"}}); err != nil {
+		t.Fatal(err)
+	}
 	l := New(st, "RUB", logger)
-	l.UseToken("token")
 
-	save := func(name string, targets []Target, wantAdded, wantCandles []string) {
+	target := func(uid, weight string) Target { return Target{Key: uid + "-key", UID: uid, Weight: weight} }
+	save := func(name string, want bool, targets ...Target) {
 		t.Helper()
-		added, err := l.SaveTargets(ctx, "acc", targets)
+		needSync, err := l.SaveTargets(ctx, "acc", targets)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(added, wantAdded) {
-			t.Errorf("%s: добавлены %v, want %v", name, added, wantAdded)
+		if needSync != want {
+			t.Errorf("%s: needSync %v, want %v", name, needSync, want)
 		}
-		candles = nil
-		if err := l.SyncTargets(ctx, "acc", added); err != nil {
+		rows, err := st.Targets(ctx)
+		if err != nil {
 			t.Fatal(err)
 		}
-		slices.Sort(candles)
-		if strings.Join(candles, ", ") != strings.Join(wantCandles, ", ") {
-			t.Errorf("%s: свечи %v, want %v", name, candles, wantCandles)
+		var got []string
+		for _, row := range rows {
+			if row.AccountID == "acc" {
+				got = append(got, row.UID+" "+row.Weight)
+			}
+		}
+		var saved []string
+		for _, t := range targets {
+			saved = append(saved, t.UID+" "+t.Weight)
+		}
+		if !slices.Equal(got, saved) {
+			t.Errorf("%s: сохранено %v, want %v", name, got, saved)
 		}
 	}
-	kept := Target{Key: "kept-key", UID: "kept", Weight: "40"}
-	all := []Target{kept, {Key: "fresh-key", UID: "fresh", Weight: "20"},
-		{Key: "month-key", UID: "month", Weight: "20"}, {Key: "today-key", UID: "today", Weight: "10"},
-		{Key: "yuan-key", UID: "yuan", Weight: "10"}}
-	// новая без свечей — за targetHistory дней; вернувшиеся — от synced_to (с днём запаса) по сегодня,
-	// сегодняшняя свеча перекачивается, у юаневой — вместе с курсом CNY; "kept" уже была в целях —
-	// её обновит обычный Sync.
-	save("добавлены", all, []string{"fresh", "month", "today", "yuan"}, []string{
-		"cny-tom " + date(month.AddDate(0, 0, -1)),
-		"fresh " + date(recentStart(today)),
-		"month " + date(month.AddDate(0, 0, -1)),
-		"today " + date(today.AddDate(0, 0, -1)),
-		"yuan " + date(month.AddDate(0, 0, -1)),
-	})
-	// поменялись доли и порядок у бывших целей — запросов нет.
-	all[0].Weight, all[1].Weight = "30", "30"
-	all[2], all[3] = all[3], all[2]
-	save("доли", all, nil, nil)
+	save("из операций, в том числе проданная", false, target("held", "50"), target("sold", "50"))
+	save("цель другого счёта", false, target("held", "40"), target("sold", "40"), target("other", "20"))
+	save("доли и порядок", false, target("other", "30"), target("held", "30"), target("sold", "40"))
+	save("удаление", false, target("other", "50"), target("held", "50"))
+	save("новая", true, target("other", "40"), target("held", "40"), target("fresh", "20"))
+	save("удалили новую", false, target("other", "50"), target("held", "50"))
+	save("вернули новую", true, target("other", "40"), target("held", "40"), target("fresh", "20"))
+	save("курс валюты не обновляется", true, target("other", "40"), target("held", "30"), target("fresh", "20"), target("yuan", "10"))
+}
+
+// Проверка «знакомой бумаги» не удалась: цели всё равно сохраняются, needSync = true, в логе Warn с ошибкой.
+// Книга не читается без счетов; справочник биржи — если карточка добавленной бумаги битая.
+func TestSaveTargetsCheckFailed(t *testing.T) {
+	cases := []struct {
+		name    string
+		prepare func(ctx context.Context, st *store.Store) error
+		want    string
+	}{
+		{"книга", func(context.Context, *store.Store) error { return nil }, "no supported accounts"},
+		{"справочник биржи", func(ctx context.Context, st *store.Store) error {
+			raw, _ := json.Marshal(tinvest.Account{ID: "acc", Type: "ACCOUNT_TYPE_TINKOFF", Status: string(tinvest.AccountStatusOpen)})
+			if err := st.SaveAccounts(ctx, []store.Account{{ID: "acc", Raw: raw}}); err != nil {
+				return err
+			}
+			if err := st.SavePortfolios(ctx, []store.Portfolio{{AccountID: "acc", Raw: []byte(`{}`)}}); err != nil {
+				return err
+			}
+			// SBER куплен: uid знаком, проверка доходит до карточки справочника, а она битая.
+			day := time.Date(2026, time.March, 2, 10, 0, 0, 0, time.UTC)
+			op, _ := json.Marshal(tinvest.Operation{
+				ID: "1", State: "OPERATION_STATE_EXECUTED", Type: "OPERATION_TYPE_BUY", Date: day, QuantityDone: "1",
+				Payment:       tinvest.MoneyValue{Currency: "rub", Units: "-100"},
+				InstrumentUID: "sber", AssetUID: "sber-key", InstrumentKind: "INSTRUMENT_TYPE_SHARE", InstrumentType: "share",
+			})
+			if err := st.SaveOperations(ctx, []store.Operation{{AccountID: "acc", ID: "1", Date: day, Raw: op}}); err != nil {
+				return err
+			}
+			return st.ReplaceExchange(ctx, ExchangeShare, []store.ExchangeItem{{UID: "sber", Raw: []byte(`{`), FetchedAt: time.Now()}})
+		}, "unmarshal share sber"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&logs, nil))
+			st, err := store.Open(ctx, filepath.Join(t.TempDir(), "fireball.db"), logger)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			if err := c.prepare(ctx, st); err != nil {
+				t.Fatal(err)
+			}
+			l := New(st, "RUB", logger)
+
+			needSync, err := l.SaveTargets(ctx, "acc", []Target{{Key: "sber-key", UID: "sber", Weight: "100"}})
+			if err != nil || !needSync {
+				t.Errorf("needSync %v, err %v; want true, nil", needSync, err)
+			}
+			rows, err := st.Targets(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rows) != 1 || rows[0].UID != "sber" {
+				t.Errorf("сохранено %+v, want цель sber", rows)
+			}
+			out := logs.String()
+			if !strings.Contains(out, `level=WARN msg="targets check failed, sync needed"`) || !strings.Contains(out, c.want) {
+				t.Errorf("в логе нет Warn с ошибкой %q:\n%s", c.want, out)
+			}
+		})
+	}
 }
