@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -21,6 +22,11 @@ const (
 	maxAttempts          = 5
 	baseBackoff          = 500 * time.Millisecond
 	maxBackoff           = 10 * time.Second
+
+	// connectTimeout — сколько ждать соединения (DNS, TCP, TLS); maxConnectAttempts — сколько раз пробовать
+	// соединиться: без сети запрос сдаётся за ~10 с, а не за maxAttempts попыток по 30 с.
+	connectTimeout     = 5 * time.Second
+	maxConnectAttempts = 2
 )
 
 type Client struct {
@@ -39,12 +45,37 @@ func New(token string, logger *slog.Logger) *Client {
 	return &Client{
 		baseURL:     "https://invest-public-api.tbank.ru/rest/tinkoff.public.invest.api.contract.v1",
 		token:       token,
-		httpClient:  &http.Client{Timeout: 30 * time.Second},
+		httpClient:  &http.Client{Timeout: 30 * time.Second, Transport: transport{}},
 		limiter:     NewLimiter(),
 		logger:      logger.With("component", "tinvest"),
 		semaphore:   make(chan struct{}, 10), // не больше 10 запросов одновременно
 		backoffBase: baseBackoff,
 	}
+}
+
+// stdTransport — http.DefaultTransport при запуске; connectTransport — его копия с connectTimeout
+// на соединение и TLS. Общий Timeout клиента (30 с) остаётся для больших ответов.
+var (
+	stdTransport     = http.DefaultTransport
+	connectTransport = newConnectTransport()
+)
+
+func newConnectTransport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DialContext = (&net.Dialer{Timeout: connectTimeout}).DialContext
+	t.TLSHandshakeTimeout = connectTimeout
+	return t
+}
+
+// transport — connectTransport, а если http.DefaultTransport подменён (так тесты load подставляют
+// брокера), то он: подмена может случиться и после создания клиента, поэтому решается на каждом запросе.
+type transport struct{}
+
+func (transport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if http.DefaultTransport != stdTransport {
+		return http.DefaultTransport.RoundTrip(r)
+	}
+	return connectTransport.RoundTrip(r)
 }
 
 func (c *Client) DoRequest(ctx context.Context, method string, payload any) ([]byte, error) {
@@ -53,12 +84,16 @@ func (c *Client) DoRequest(ctx context.Context, method string, payload any) ([]b
 		return nil, fmt.Errorf("%s: marshal request: %w", method, err)
 	}
 
+	connectFails := 0
 	for attempt := 1; ; attempt++ {
 		data, retryAfter, err := c.doOnce(ctx, method, body)
 		if err == nil {
 			return data, nil
 		}
-		if attempt >= maxAttempts || !c.retryable(ctx, err) {
+		if isConnectError(err) {
+			connectFails++
+		}
+		if attempt >= maxAttempts || connectFails >= maxConnectAttempts || !c.retryable(ctx, err) {
 			return nil, err
 		}
 
@@ -152,6 +187,20 @@ func (c *Client) retryable(ctx context.Context, err error) bool {
 		return apiErr.StatusCode == http.StatusTooManyRequests || apiErr.StatusCode >= 500
 	}
 	return true
+}
+
+// isConnectError — до брокера не достучались: DNS, соединение, TLS-рукопожатие.
+// Таймаут рукопожатия в net/http — неэкспортируемый тип, узнаётся только по тексту.
+func isConnectError(err error) bool {
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return true
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && opErr.Op == "dial" {
+		return true
+	}
+	return strings.Contains(err.Error(), "TLS handshake timeout")
 }
 
 func backoff(base time.Duration, attempt int) time.Duration {

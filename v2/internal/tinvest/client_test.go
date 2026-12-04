@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -186,5 +187,49 @@ func TestConcurrencyLimit(t *testing.T) {
 	}
 	if got := peak.Load(); got != 10 {
 		t.Errorf("одновременно запросов %d, want 10", got)
+	}
+}
+
+// Никто не слушает порт: не соединились — только maxConnectAttempts попыток, а не maxAttempts.
+func TestConnectErrorAttempts(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := listener.Addr().String()
+	listener.Close()
+
+	c := New("test-token", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	c.baseURL = "http://" + addr + "/rest/test.v1"
+	c.backoffBase = time.Millisecond
+	tr := connectTransport.Clone()
+	c.httpClient.Transport = tr
+	var dials atomic.Int32
+	dial := tr.DialContext
+	tr.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		dials.Add(1)
+		return dial(ctx, network, address)
+	}
+
+	if _, err := c.GetAccounts(context.Background(), AccountStatusAll); err == nil {
+		t.Fatal("ошибки нет, want «не соединились»")
+	}
+	if got := dials.Load(); got != maxConnectAttempts {
+		t.Errorf("попыток %d, want %d", got, maxConnectAttempts)
+	}
+}
+
+// 503 — ответ брокера, а не обрыв соединения: по-прежнему maxAttempts попыток.
+func TestServerErrorAttempts(t *testing.T) {
+	var calls atomic.Int32
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	if _, err := c.GetAccounts(context.Background(), AccountStatusAll); err == nil {
+		t.Fatal("ошибки нет, want 503")
+	}
+	if got := calls.Load(); got != maxAttempts {
+		t.Errorf("попыток %d, want %d", got, maxAttempts)
 	}
 }
