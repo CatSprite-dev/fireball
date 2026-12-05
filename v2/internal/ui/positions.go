@@ -28,6 +28,9 @@ type Position struct {
 	Realized string `json:"realized"` // зафиксировано за период: сделки, комиссии, клиринг
 	Income   string `json:"income"`   // выплаты за период за вычетом налогов на них
 	Profit   string `json:"profit"`   // бумажная + зафиксировано + выплаты за период
+	// Проценты за период, не годовые (positionReturns); только у бумаг, пусто — не посчитать.
+	ROI string `json:"roi"` // прибыль / (стоимость накануне периода + покупки за период)
+	TWR string `json:"twr"` // рост, взвешенный по времени; пусто и при короткой продаже
 }
 
 // PositionTable — таблица бумаг: позиции, рубли отдельной строкой, то, что на уровне счёта, и итоги.
@@ -49,6 +52,9 @@ type PositionTable struct {
 	TotalRealized string `json:"totalRealized"`
 	TotalIncome   string `json:"totalIncome"`
 	TotalProfit   string `json:"totalProfit"` // прибыль всех строк и уровня счёта; совпадает с карточкой «Прибыль»
+	// Проценты портфеля за период, не годовые (portfolioReturns); пусто — не посчитать.
+	TotalROI string `json:"totalRoi"` // итоговая прибыль / (стоимость накануне периода + пополнения за период)
+	TotalTWR string `json:"totalTwr"` // TWR портфеля по ряду стоимости с накануне периода
 }
 
 // GroupTotal — итог группы таблицы; Paper + Realized + Income = Profit.
@@ -59,6 +65,9 @@ type GroupTotal struct {
 	Realized string `json:"realized"`
 	Income   string `json:"income"`
 	Profit   string `json:"profit"`
+	// Проценты по сумме бумаг группы (не среднее процентов строк); у групп не из бумаг пусто.
+	ROI string `json:"roi"` // по всем бумагам группы
+	TWR string `json:"twr"` // по бумагам без коротких продаж
 }
 
 // Positions — таблица бумаг по счетам accountIDs за период period (как в Overview).
@@ -75,6 +84,7 @@ func (s *PortfolioService) Positions(ctx context.Context, accountIDs []string, p
 }
 
 // positionTable — строки таблицы из прибыли по позициям (pnl.For), итоги групп и таблицы.
+// Проценты бумаг и групп — по рядам pnl.Days, итога — по ряду стоимости pnl.Values; все с накануне периода.
 // Необъяснённое расхождение входит в стоимость всегда, а в прибыль — только за всё время (allTime), как в overview.
 // Прибыль строк, групп и итога — из округлённых частей: видимые части складываются в неё до копейки.
 func positionTable(d *load.Data, base string, from time.Time, accountIDs []string, allTime bool) (PositionTable, error) {
@@ -93,7 +103,22 @@ func positionTable(d *load.Data, base string, from time.Time, accountIDs []strin
 	result.TotalProfit = sumRounded(t.Paper, t.Realized, t.Income, t.AccountLevel, t.Overnight, t.Other, t.Unexplained).StringFixed(2)
 	result.TotalPaper, result.TotalRealized, result.TotalIncome = t.Paper.StringFixed(2), t.Realized.StringFixed(2), t.Income.StringFixed(2)
 
+	days, err := pnl.Days(input(d, base), accountIDs, from, d.Today)
+	if err != nil {
+		return PositionTable{}, err
+	}
+	_, values, err := pnl.Values(input(d, base), accountIDs, from.AddDate(0, 0, -1), d.Today)
+	if err != nil {
+		return PositionTable{}, err
+	}
+	totalProfit := sumRounded(t.Paper, t.Realized, t.Income, t.AccountLevel, t.Overnight, t.Other, t.Unexplained)
+	total := portfolioReturns(totalProfit, t.Start, values, ledger.Filter(d.Portfolio.Events, accountIDs), from, d.Today)
+	result.TotalROI, result.TotalTWR = total.roi, total.twr
+
 	groups := make(map[string]pnl.Position)
+	// Ряды бумаг по группам: all — все бумаги (для ROI), long — без коротких продаж (для TWR).
+	groupAll := make(map[string]pnl.Daily)
+	groupLong := make(map[string]pnl.Daily)
 	closedProfit := decimal.Zero
 	for _, pos := range p.Positions {
 		if pos.Quantity.IsZero() {
@@ -122,6 +147,14 @@ func positionTable(d *load.Data, base string, from time.Time, accountIDs []strin
 		if !t.PositionsValue.IsZero() {
 			row.Share = percent(pos.Value, t.PositionsValue)
 		}
+		if ledger.IsSecurity(pos.Kind) {
+			r := positionReturns(pos.Profit(), days[pos.Key])
+			row.ROI, row.TWR = r.roi, r.twr
+			groupAll[row.Kind] = addDaily(groupAll[row.Kind], days[pos.Key])
+			if !days[pos.Key].Short {
+				groupLong[row.Kind] = addDaily(groupLong[row.Kind], days[pos.Key])
+			}
+		}
 		result.Positions = append(result.Positions, row)
 		g := groups[row.Kind]
 		g.Value, g.Paper = g.Value.Add(pos.Value), g.Paper.Add(pos.Paper)
@@ -129,14 +162,19 @@ func positionTable(d *load.Data, base string, from time.Time, accountIDs []strin
 		groups[row.Kind] = g
 	}
 	for kind, g := range groups {
-		result.Groups = append(result.Groups, GroupTotal{
+		total := GroupTotal{
 			Kind:     kind,
 			Value:    g.Value.StringFixed(2),
 			Paper:    g.Paper.StringFixed(2),
 			Realized: g.Realized.StringFixed(2),
 			Income:   g.Income.StringFixed(2),
 			Profit:   sumRounded(g.Paper, g.Realized, g.Income).StringFixed(2),
-		})
+		}
+		if all, ok := groupAll[kind]; ok {
+			r := groupReturns(g.Profit(), all, groupLong[kind])
+			total.ROI, total.TWR = r.roi, r.twr
+		}
+		result.Groups = append(result.Groups, total)
 	}
 	if !closedProfit.IsZero() {
 		result.ClosedProfit = closedProfit.StringFixed(2)

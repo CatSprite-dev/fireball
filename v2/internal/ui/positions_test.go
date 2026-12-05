@@ -81,10 +81,15 @@ func TestPositionTable(t *testing.T) {
 	// прибыль: первый счёт 185 (зафикс. 150 + выплаты 35, бумажная за период 0: на начало 1200 − 1000,
 	// в конце 700 − 500), второй — бумажная 1400 − 1300 = 100; всего 100 + 150 + 35 = 285.
 	// стоимость всего: 2100 + рубли (14685 + 680) = 17465; доля 2100 / 17465 = 12.02%.
+	// проценты за период (новые поля): накануне (28 февраля) 10 шт. по 120 = 1200, покупка 3 марта 1300.
+	// ROI = 285 / (1200 + 1300) = 11.40%. TWR по дням: 3 марта 2400 / (1200 + 1300) = 0.96, 5 марта
+	// продано на 650: (1800 + 650) / 2400, 6 марта выплаты 35: (1800 + 35) / 1800, 10 марта цена 140:
+	// 2100 / 1800; 0.96 × 1.0208 × 1.0194 × 1.1667 − 1 = 16.56%.
 	want := Position{
 		Key: "a", Ticker: "AAA", Name: "Акция А", Logo: "/logos/RU0009024277.png", Color: "#e31d24", Kind: "share",
 		Quantity: "15", Closed: false, Value: "2100.00", Share: "12.02",
 		Invested: "1800.00", Paper: "100.00", Realized: "150.00", Income: "35.00", Profit: "285.00",
+		ROI: "11.40", TWR: "16.56",
 	}
 	if rows["a"] != want {
 		t.Errorf("a:\n got  %+v\n want %+v", rows["a"], want)
@@ -341,11 +346,13 @@ func TestUnexplainedInCardsAndTable(t *testing.T) {
 		}
 
 		// группы: акции — 1400 и прибыль 400 (вся бумажная), валюта — рубли 10000 без прибыли.
+		// проценты (новые поля): у акций куплено на 1000, стало 1400, других денег не было — ROI и TWR 40%;
+		// у валюты процентов нет.
 		groups := make(map[string]GroupTotal)
 		for _, g := range table.Groups {
 			groups[g.Kind] = g
 		}
-		if groups["share"] != (GroupTotal{Kind: "share", Value: "1400.00", Paper: "400.00", Realized: "0.00", Income: "0.00", Profit: "400.00"}) ||
+		if groups["share"] != (GroupTotal{Kind: "share", Value: "1400.00", Paper: "400.00", Realized: "0.00", Income: "0.00", Profit: "400.00", ROI: "40.00", TWR: "40.00"}) ||
 			groups["currency"] != (GroupTotal{Kind: "currency", Value: "10000.00", Paper: "0.00", Realized: "0.00", Income: "0.00", Profit: "0.00"}) {
 			t.Errorf("groups = %+v", table.Groups)
 		}

@@ -4,17 +4,17 @@ import {PortfolioService} from '../../../bindings/github.com/CatSprite-dev/fireb
 import type {Position, PositionTable} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
 import HelpMark from '../HelpMark.vue'
 import SecurityAvatar from '../SecurityAvatar.vue'
-import {rub, signedRub, tone} from '../../format'
+import {rub, signedPercent, signedRub, tone} from '../../format'
 import {currencySign} from '../../currency'
 import {dataVersion, errorText} from '../../data'
 
 const props = defineProps<{accountIDs: string[] | null; period: string}>()
 
-type ColumnKey = 'ticker' | 'quantity' | 'value' | 'invested' | 'paper' | 'realized' | 'income' | 'profit' | 'share'
-type TotalKey = 'value' | 'paper' | 'realized' | 'income' | 'profit'
+type ColumnKey = 'ticker' | 'quantity' | 'value' | 'invested' | 'paper' | 'realized' | 'income' | 'profit' | 'roi' | 'twr' | 'share'
+type TotalKey = 'value' | 'paper' | 'realized' | 'income' | 'profit' | 'roi' | 'twr'
 // Как показывать число в строке бумаги: count — количество, money — рубли, signed — рубли со знаком
-// и цветом, share — доля с полоской.
-type Format = 'count' | 'money' | 'signed' | 'share'
+// и цветом, percent — проценты со знаком и цветом, share — доля с полоской.
+type Format = 'count' | 'money' | 'signed' | 'percent' | 'share'
 // Колонка таблицы. on — видна при первом запуске; total — есть итог в строках групп и «Итого»
 // (поле с тем же ключом у группы); strong — жирным; muted: always — всегда приглушена, zero — когда 0.
 type Column = {
@@ -39,6 +39,8 @@ const columns: Column[] = [
   {key: 'realized', title: 'Зафиксировано, ₽', tip: 'Зафиксировано: продажи, погашения, комиссии и вариационная маржа, то, что уже не зависит от цены', format: 'signed', total: true},
   {key: 'income', title: 'Выплаты, ₽', tip: 'Дивиденды и купоны за период за вычетом налогов на них', format: 'money', total: true, muted: 'zero'},
   {key: 'profit', title: 'Прибыль, ₽', tip: 'Бумажная + зафиксировано + выплаты за период', format: 'signed', on: true, total: true, strong: true},
+  {key: 'roi', title: 'ROI', tip: 'Прибыль за период / (стоимость на начало периода + покупки за период)', format: 'percent', on: true, total: true},
+  {key: 'twr', title: 'TWR', tip: 'Как росла бумага, пока была у вас, без учёта того, когда вы докупали и продавали', format: 'percent', total: true},
   {key: 'share', title: 'Доля', tip: 'Доля в стоимости выбранных счетов', format: 'share'},
 ]
 const optional = columns.filter(c => c.key !== 'ticker')
@@ -156,7 +158,7 @@ const visible = computed(() =>
 // Итоги групп и всей таблицы считает Go: окно деньги не складывает.
 // Итог группы — по всем её позициям, вместе с закрытыми, даже когда они скрыты.
 type Totals = Record<TotalKey, string>
-const noTotals: Totals = {value: '', paper: '', realized: '', income: '', profit: ''}
+const noTotals: Totals = {value: '', paper: '', realized: '', income: '', profit: '', roi: '', twr: ''}
 const grouped = computed(() => {
   if (noGroups.value) return [{kind: 'all', title: '', rows: visible.value, totals: noTotals}]
   return groups
@@ -170,31 +172,48 @@ const grouped = computed(() => {
 const tableTotals = computed<Totals>(() => {
   const t = table.value
   if (!t) return noTotals
-  return {value: t.totalValue, paper: t.totalPaper, realized: t.totalRealized, income: t.totalIncome, profit: t.totalProfit}
+  return {
+    value: t.totalValue, paper: t.totalPaper, realized: t.totalRealized, income: t.totalIncome, profit: t.totalProfit,
+    roi: t.totalRoi, twr: t.totalTwr,
+  }
 })
 
-// Итог колонки в строке группы или «Итого»: рубли, со знаком и цветом у signed. Без итога — пусто.
+// Число по формату колонки: количество, рубли, рубли со знаком, проценты со знаком и «%» у числа
+// через неразрывный пробел («+7,47 %»). Пусто — прочерк.
+function formatted(c: Column, v: string): string {
+  switch (c.format) {
+    case 'count':
+      return count(v)
+    case 'signed':
+      return signedRub(v)
+    case 'percent':
+      return v ? signedPercent(v, '\u00a0%') : '—'
+  }
+  return rub(v)
+}
+// Цвет по знаку у signed и percent.
+function signed(c: Column): boolean {
+  return c.format === 'signed' || c.format === 'percent'
+}
+
+// Итог колонки в строке группы или «Итого». Без итога — пусто.
 function totalText(c: Column, totals: Totals): string {
-  if (!c.total) return ''
-  const v = totals[c.key as TotalKey]
-  return c.format === 'signed' ? signedRub(v) : rub(v)
+  return c.total ? formatted(c, totals[c.key as TotalKey]) : ''
 }
 function totalClass(c: Column, totals: Totals): string {
-  return c.total && c.format === 'signed' ? tone(totals[c.key as TotalKey]) : ''
+  return c.total && signed(c) ? tone(totals[c.key as TotalKey]) : ''
 }
 
 // Ячейка бумаги по формату колонки (кроме «Бумаги» и доли: у них своя разметка).
 function cellText(c: Column, p: Position): string {
-  const v = p[c.key as Exclude<ColumnKey, 'ticker'>] as string
-  if (c.format === 'count') return count(v)
-  return c.format === 'signed' ? signedRub(v) : rub(v)
+  return formatted(c, p[c.key as Exclude<ColumnKey, 'ticker'>] as string)
 }
 function cellClass(c: Column, p: Position): string[] {
   const v = p[c.key as Exclude<ColumnKey, 'ticker'>] as string
   const result: string[] = []
   if (c.strong) result.push('strong')
   if (c.muted === 'always' || (c.muted === 'zero' && Number(v) === 0)) result.push('muted')
-  if (c.format === 'signed') result.push(tone(v))
+  if (signed(c)) result.push(tone(v))
   return result
 }
 

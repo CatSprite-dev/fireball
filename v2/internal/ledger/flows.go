@@ -121,6 +121,14 @@ func ByInstrument(events []Event, currencyByAsset map[string]string) map[string]
 	return result
 }
 
+// PositionKey — ключ позиции, на которую ByInstrument записывает событие; пусто — событие на уровне счёта.
+func PositionKey(e Event, currencyByAsset map[string]string) string {
+	if accountOnly(e.OperationKind) {
+		return ""
+	}
+	return pageKey(e, currencyByAsset)
+}
+
 // pageKey возвращает ключ позиции, на которую записывается событие
 func pageKey(e Event, currencyByAsset map[string]string) string {
 	switch e.InstrumentKind {
