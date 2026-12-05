@@ -124,24 +124,29 @@ func eventDate(kind ledger.OperationKind, date time.Time) time.Time {
 func ToEvents(accountID string, ops []tinvest.Operation) ([]ledger.Event, error) {
 	events := make([]ledger.Event, 0, len(ops))
 	for _, op := range ops {
-		event, err := ToEvent(accountID, op)
-		if errors.Is(err, ErrSkipped) {
-			continue
-		}
+		opEvents, err := OperationEvents(accountID, op)
 		if err != nil {
 			return nil, err
 		}
-		if !isDerivativeCash(event.OperationKind) {
-			events = append(events, event)
-			continue
-		}
-		split, err := splitByContracts(event, op)
-		if err != nil {
-			return nil, err
-		}
-		events = append(events, split...)
+		events = append(events, opEvents...)
 	}
 	return events, nil
+}
+
+// OperationEvents переводит одну операцию: обычно одно событие, вармаржа и экспирация делятся
+// по контрактам. Неисполненная — ни одного события и без ошибки.
+func OperationEvents(accountID string, op tinvest.Operation) ([]ledger.Event, error) {
+	event, err := ToEvent(accountID, op)
+	if errors.Is(err, ErrSkipped) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !isDerivativeCash(event.OperationKind) {
+		return []ledger.Event{event}, nil
+	}
+	return splitByContracts(event, op)
 }
 
 func isDerivativeCash(kind ledger.OperationKind) bool {

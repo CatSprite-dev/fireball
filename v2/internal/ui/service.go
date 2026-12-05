@@ -64,6 +64,8 @@ type PortfolioService struct {
 	statusMu sync.Mutex
 	status   syncResult // итог последней синхронизации в этом запуске
 	step     string     // шаг идущего обновления (load.Step*); пусто — обновление не идёт
+	// unsupported — операции, которые не посчитать, из последнего показанного Read; пусто — таких нет.
+	unsupported []UnsupportedType
 
 	// Снимки собирают и refresh, и сохранение целей без синхронизации, одновременно. Read, начатый позже, видит в базе
 	// всё, что видел начатый раньше: поэтому снимок подменяется, только если его Read начат позже
@@ -140,22 +142,42 @@ func connectError(err error) error {
 }
 
 // publish собирает данные из базы и показывает их окну, если за это время не показали снимок,
-// собранный позже. Ошибка Read — данные остаются прежними.
+// собранный позже. Ошибка Read — данные остаются прежними. Кроме load.UnsupportedError: в базе есть
+// операции, которые не посчитать, и цифры (даже прежние) были бы неверны. Тогда данных у окна нет,
+// а в SyncStatus список этих операций; следующий удачный Read его снимает.
 func (s *PortfolioService) publish(ctx context.Context) error {
 	seq := s.reads.Add(1)
 	d, err := s.source.Read(ctx)
-	if err != nil {
+	var unsupported *load.UnsupportedError
+	if err != nil && !errors.As(err, &unsupported) {
 		return err
 	}
 	s.publishing.Lock()
 	defer s.publishing.Unlock()
 	if seq < s.published {
-		return nil
+		return err
 	}
 	s.published = seq
+	if unsupported != nil {
+		s.data.Store(nil)
+		s.setUnsupported(groupUnsupported(unsupported))
+		return err
+	}
 	s.data.Store(d)
+	s.setUnsupported(nil)
 	s.notify()
 	return nil
+}
+
+// setUnsupported запоминает операции, которые не посчитать; окно узнаёт о смене через EventSyncStatus.
+func (s *PortfolioService) setUnsupported(list []UnsupportedType) {
+	s.statusMu.Lock()
+	changed := len(s.unsupported) > 0 || len(list) > 0
+	s.unsupported = list
+	s.statusMu.Unlock()
+	if changed {
+		s.statusChanged()
+	}
 }
 
 // Ready — собраны ли данные. До первых данных окно не вызывает методы данных и ждёт EventDataUpdated.

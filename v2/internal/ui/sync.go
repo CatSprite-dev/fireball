@@ -29,14 +29,17 @@ type SyncStatus struct {
 	Result   string `json:"result"`   // итог последней синхронизации в этом запуске: ok, offline, unauthorized, error; пусто — ещё не было
 	Error    string `json:"error"`    // для error — кратко, первая строка ошибки
 	SyncedAt string `json:"syncedAt"` // начало последней удачной синхронизации, RFC 3339; пусто — её ещё не было
+	// Unsupported — операции, которые Fireball не умеет считать, по типам. Не пусто — данных у окна нет,
+	// расчёты остановлены, пока следующий удачный Read не снимет список.
+	Unsupported []UnsupportedType `json:"unsupported"`
 }
 
 // SyncStatus — состояние синхронизации. При каждой смене окно получает EventSyncStatus.
 func (s *PortfolioService) SyncStatus() SyncStatus {
 	s.statusMu.Lock()
-	st, step := s.status, s.step
+	st, step, unsupported := s.status, s.step, s.unsupported
 	s.statusMu.Unlock()
-	result := SyncStatus{Running: s.syncing.Load(), Step: step, Result: st.Result, Error: st.Error}
+	result := SyncStatus{Running: s.syncing.Load(), Step: step, Result: st.Result, Error: st.Error, Unsupported: unsupported}
 	if d := s.data.Load(); d != nil && !d.SyncedAt.IsZero() {
 		result.SyncedAt = d.SyncedAt.Format(time.RFC3339)
 	}
@@ -74,7 +77,8 @@ func (s *PortfolioService) refresh(ctx context.Context) {
 
 // run — занятое обновление: синхронизация (при resync — полная перекачка) и новые данные. Если
 // синхронизация не удалась, данные собираются из того, что есть в базе; если собрать не удалось —
-// остаются старые. Пока шло обновление, мог прийти новый токен (again) — тогда сразу ещё одно, обычное.
+// остаются старые (кроме операций, которые не посчитать: см. publish).
+// Пока шло обновление, мог прийти новый токен (again) — тогда сразу ещё одно, обычное.
 func (s *PortfolioService) run(ctx context.Context, resync bool) {
 	for {
 		s.again.Store(false)
@@ -84,7 +88,7 @@ func (s *PortfolioService) run(ctx context.Context, resync bool) {
 		}
 		s.setStep(load.StepRead)
 		if err := s.publish(ctx); err != nil {
-			s.logger.Error("read failed, keeping previous data", "error", err)
+			s.logger.Error("read failed", "error", err)
 		}
 		s.statusMu.Lock()
 		s.status = classify(err)

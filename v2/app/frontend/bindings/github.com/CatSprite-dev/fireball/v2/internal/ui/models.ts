@@ -521,6 +521,12 @@ export interface SyncStatus {
      * начало последней удачной синхронизации, RFC 3339; пусто — её ещё не было
      */
     "syncedAt": string;
+
+    /**
+     * Unsupported — операции, которые Fireball не умеет считать, по типам. Не пусто — данных у окна нет,
+     * расчёты остановлены, пока следующий удачный Read не снимет список.
+     */
+    "unsupported": UnsupportedType[] | null;
 }
 
 /**
@@ -566,6 +572,37 @@ export interface TargetInput {
     "key": string;
     "uid": string;
     "weight": string;
+}
+
+/**
+ * UnsupportedType — операции одного типа, которые Fireball пока не умеет считать. Пока они есть,
+ * данных в окне нет: окно показывает список вместо расчётов.
+ */
+export interface UnsupportedType {
+    /**
+     * тип операции из API, "OPERATION_TYPE_INPUT_SECURITIES"
+     */
+    "type": string;
+
+    /**
+     * название операции у брокера (первое непустое); пусто — нет
+     */
+    "name": string;
+
+    /**
+     * load.Reason*: unknown_type, no_instrument, delivery
+     */
+    "reason": string;
+
+    /**
+     * сколько таких операций
+     */
+    "count": number;
+
+    /**
+     * названия счетов, где они есть, в порядке первой встречи
+     */
+    "accounts": string[] | null;
 }
 
 /**

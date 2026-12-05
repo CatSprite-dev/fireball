@@ -111,16 +111,30 @@ func (l *Loader) readBook(ctx context.Context) (*book, error) {
 	}, nil
 }
 
+// buildEvents — события всех счетов. Операции, которые convert не умеет считать, не останавливают
+// разбор: собираются все и возвращаются одной *UnsupportedError. Остальные ошибки — сразу.
 func buildEvents(data []Account, ops map[string][]tinvest.Operation) ([]ledger.Event, error) {
 	var all []ledger.Event
 	var accountIDs []string
+	var unsupported []UnsupportedOperation
 	for _, d := range data {
-		events, err := convert.ToEvents(d.Account.ID, ops[d.Account.ID])
-		if err != nil {
-			return nil, fmt.Errorf("account %s: %w", d.Account.Name, err)
+		for _, op := range ops[d.Account.ID] {
+			events, err := convert.OperationEvents(d.Account.ID, op)
+			if reason := unsupportedReason(err); reason != "" {
+				unsupported = append(unsupported, UnsupportedOperation{
+					Account: d.Account.Name, Type: op.Type, Name: op.Description, Date: op.Date, Reason: reason,
+				})
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("account %s: %w", d.Account.Name, err)
+			}
+			all = append(all, events...)
 		}
-		all = append(all, events...)
 		accountIDs = append(accountIDs, d.Account.ID)
+	}
+	if len(unsupported) > 0 {
+		return nil, &UnsupportedError{Operations: unsupported}
 	}
 
 	selected := ledger.Filter(all, accountIDs)

@@ -61,7 +61,7 @@ func (s *PortfolioService) SetTargets(ctx context.Context, accountID string, tar
 	}
 	go func(ctx context.Context) {
 		if err := s.publish(ctx); err != nil {
-			s.logger.Error("read failed, keeping previous data", "error", err)
+			s.logger.Error("read failed", "error", err)
 		}
 	}(s.background())
 	return nil

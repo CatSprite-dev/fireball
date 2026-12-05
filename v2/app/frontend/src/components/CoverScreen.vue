@@ -4,17 +4,19 @@ import {syncStatus} from '../data'
 import {stepLabel} from '../sync'
 
 // Заглушка на всё окно, пока идёт скачивание (первая загрузка, «Скачать всё заново»): title и шаг
-// обновления. failure не пустой — вместо этого причина и кнопки из слота actions.
-defineProps<{title: string; failure: string}>()
+// обновления. failure не пустой — вместо этого причина, подробности из слота details и кнопки
+// из слота actions. wide — карточка шире, для списка в details.
+defineProps<{title: string; failure: string; wide?: boolean}>()
 
 const step = computed(() => (syncStatus.value?.running ? stepLabel(syncStatus.value.step) : ''))
 </script>
 
 <template>
   <div class="screen" role="alertdialog" aria-modal="true" aria-labelledby="cover-text">
-    <div class="card">
+    <div class="card" :class="{wide}">
       <template v-if="failure">
         <p id="cover-text" role="alert">{{ failure }}</p>
+        <slot name="details" />
         <span class="actions"><slot name="actions" /></span>
       </template>
       <template v-else>
@@ -49,6 +51,11 @@ const step = computed(() => (syncStatus.value?.running ? stepLabel(syncStatus.va
   border: 1px solid var(--line);
   background: var(--panel);
 }
+.card.wide {
+  width: min(560px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  overflow-y: auto;
+}
 p {
   margin: 0;
   font-size: 15px;
@@ -75,5 +82,9 @@ p {
   background: var(--fg);
   color: var(--inv);
   font-weight: 600;
+}
+.actions :slotted(.action:disabled) {
+  opacity: .5;
+  cursor: default;
 }
 </style>

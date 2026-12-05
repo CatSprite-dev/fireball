@@ -8,6 +8,7 @@ import TokenScreen from './components/TokenScreen.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import ResyncScreen from './components/ResyncScreen.vue'
 import FirstLoadScreen from './components/FirstLoadScreen.vue'
+import UnsupportedScreen from './components/UnsupportedScreen.vue'
 import {PortfolioService} from '../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
 import {dateOf, dateTime, day} from './format'
 import {connected, dataVersion, syncStatus} from './data'
@@ -71,13 +72,15 @@ function resync() {
   settings.value = false
   resyncing.value = true
 }
+// В базе есть операции, которые Fireball не умеет считать: данных нет, вместо окна их список.
+const unsupported = computed(() => !resyncing.value && (syncStatus.value?.unsupported?.length ?? 0) > 0)
 // Первая загрузка: данных ещё нет, а обновление идёт или не удалось — заглушка на всё окно.
 const firstLoad = computed(() => {
   const st = syncStatus.value
-  return dataVersion.value === 0 && !resyncing.value && !!st && (st.running || (st.result !== '' && st.result !== 'ok'))
+  return dataVersion.value === 0 && !resyncing.value && !unsupported.value && !!st && (st.running || (st.result !== '' && st.result !== 'ok'))
 })
 // Пока на окне заглушка, остальное недоступно.
-const covered = computed(() => resyncing.value || firstLoad.value)
+const covered = computed(() => resyncing.value || firstLoad.value || unsupported.value)
 function tokenAccepted() {
   connected.value = true
   changingToken.value = false
@@ -175,6 +178,7 @@ function refresh() {
   <SettingsPanel v-if="settings" @close="settings = false" @change-token="changeToken" @resync="resync" />
   <ResyncScreen v-if="resyncing" @done="resyncing = false" />
   <FirstLoadScreen v-if="firstLoad" @change-token="changeToken" />
+  <UnsupportedScreen v-if="unsupported" @settings="settings = true" />
   </template>
 </template>
 

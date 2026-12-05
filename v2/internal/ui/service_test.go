@@ -176,3 +176,44 @@ func TestSetToken(t *testing.T) {
 		}
 	})
 }
+
+// В базе операции, которые не посчитать: данных у окна нет, даже прежних, а в SyncStatus их список
+// по типам. Следующий удачный Read список снимает и возвращает данные.
+func TestServiceUnsupported(t *testing.T) {
+	ctx := context.Background()
+	src := &fakeSource{accounts: []string{"a"}}
+	s := NewPortfolioService(src, func(string) error { return nil }, "RUB", slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	s.refresh(ctx)
+	if !s.Ready() {
+		t.Fatal("после refresh: Ready = false")
+	}
+
+	day := time.Date(2025, time.March, 3, 0, 0, 0, 0, time.UTC)
+	src.readErr = &load.UnsupportedError{Operations: []load.UnsupportedOperation{
+		{Account: "Брокерский", Type: "OPERATION_TYPE_INPUT_SECURITIES", Name: "Зачисление ценных бумаг", Date: day, Reason: load.ReasonUnknownType},
+		{Account: "ИИС", Type: "OPERATION_TYPE_DIVIDEND_TRANSFER", Date: day, Reason: load.ReasonNoInstrument},
+		{Account: "ИИС", Type: "OPERATION_TYPE_INPUT_SECURITIES", Date: day, Reason: load.ReasonUnknownType},
+	}}
+	s.refresh(ctx)
+	if s.Ready() {
+		t.Error("операции не посчитать: Ready = true, want прежних данных нет")
+	}
+	if _, err := s.Accounts(ctx); !errors.Is(err, ErrNotReady) {
+		t.Errorf("операции не посчитать: err = %v, want ErrNotReady", err)
+	}
+	got := s.SyncStatus().Unsupported
+	want := []UnsupportedType{
+		{Type: "OPERATION_TYPE_DIVIDEND_TRANSFER", Reason: load.ReasonNoInstrument, Count: 1, Accounts: []string{"ИИС"}},
+		{Type: "OPERATION_TYPE_INPUT_SECURITIES", Name: "Зачисление ценных бумаг", Reason: load.ReasonUnknownType, Count: 2, Accounts: []string{"Брокерский", "ИИС"}},
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("список:\n got %+v\nwant %+v", got, want)
+	}
+
+	src.readErr = nil
+	s.refresh(ctx)
+	if !s.Ready() || len(s.SyncStatus().Unsupported) != 0 {
+		t.Errorf("после удачного Read: Ready %v, список %+v", s.Ready(), s.SyncStatus().Unsupported)
+	}
+}

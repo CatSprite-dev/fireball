@@ -22,5 +22,6 @@ export type {
     SyncStatus,
     Target,
     TargetInput,
+    UnsupportedType,
     ValueChart
 } from "./models.js";

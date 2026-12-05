@@ -3,7 +3,8 @@ import {onBeforeUnmount, onMounted, ref} from 'vue'
 import {dateTime} from '../format'
 import {syncStatus} from '../data'
 
-// Панель «Настройки» справа поверх окна, как «Другие показатели»: токен и данные.
+// Панель «Настройки» справа поверх окна, как «Другие показатели»: токен и данные. Открывается и поверх
+// заглушки на всё окно (CoverScreen), поэтому выше её, но ниже полосы прогресса.
 // resync — человек подтвердил «Скачать всё заново»: дальше заглушка на всё окно (ResyncScreen).
 const emit = defineEmits<{close: []; changeToken: []; resync: []}>()
 
@@ -67,7 +68,7 @@ const confirming = ref(false)
 .backdrop {
   position: fixed;
   inset: 0;
-  z-index: 50;
+  z-index: 95;
   background: rgba(0, 0, 0, .45);
 }
 .panel {
@@ -75,7 +76,7 @@ const confirming = ref(false)
   top: 0;
   right: 0;
   bottom: 0;
-  z-index: 51;
+  z-index: 96;
   width: min(360px, 100%);
   display: flex;
   flex-direction: column;
