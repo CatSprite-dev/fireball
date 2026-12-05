@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed, reactive, ref, watch} from 'vue'
+import {computed, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue'
 import {PortfolioService} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
 import type {Position, PositionTable} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
 import HelpMark from '../HelpMark.vue'
@@ -11,19 +11,73 @@ import {dataVersion, errorText} from '../../data'
 const props = defineProps<{accountIDs: string[] | null; period: string}>()
 
 type ColumnKey = 'ticker' | 'quantity' | 'value' | 'invested' | 'paper' | 'realized' | 'income' | 'profit' | 'share'
-type Column = {key: ColumnKey; title: string; tip: string}
+type TotalKey = 'value' | 'paper' | 'realized' | 'income' | 'profit'
+// Как показывать число в строке бумаги: count — количество, money — рубли, signed — рубли со знаком
+// и цветом, share — доля с полоской.
+type Format = 'count' | 'money' | 'signed' | 'share'
+// Колонка таблицы. on — видна при первом запуске; total — есть итог в строках групп и «Итого»
+// (поле с тем же ключом у группы); strong — жирным; muted: always — всегда приглушена, zero — когда 0.
+type Column = {
+  key: ColumnKey
+  title: string
+  tip: string
+  format?: Format
+  on?: boolean
+  total?: boolean
+  strong?: boolean
+  muted?: 'always' | 'zero'
+}
 
+// Все колонки по порядку, одно место: новая колонка добавляется сюда строкой.
+// «Бумага» видна всегда, в выборе колонок её нет.
 const columns: Column[] = [
   {key: 'ticker', title: 'Бумага', tip: 'Тикер и название'},
-  {key: 'quantity', title: 'Кол-во', tip: 'Количество на сегодня'},
-  {key: 'value', title: 'Стоимость, ₽', tip: 'Рыночная стоимость сегодня'},
-  {key: 'invested', title: 'Вложено, ₽', tip: 'Стоимость остатка по средней цене'},
-  {key: 'paper', title: 'Бумажная, ₽', tip: 'Бумажная — изменение за период по тому, что держите сейчас'},
-  {key: 'realized', title: 'Зафиксировано, ₽', tip: 'Зафиксировано — продажи, погашения, комиссии и вариационная маржа: то, что уже не зависит от цены'},
-  {key: 'income', title: 'Выплаты, ₽', tip: 'Дивиденды и купоны за период за вычетом налогов на них'},
-  {key: 'profit', title: 'Прибыль, ₽', tip: 'Бумажная + зафиксировано + выплаты за период'},
-  {key: 'share', title: 'Доля', tip: 'Доля в стоимости выбранных счетов'},
+  {key: 'quantity', title: 'Кол-во', tip: 'Количество на сегодня', format: 'count', muted: 'always'},
+  {key: 'value', title: 'Стоимость, ₽', tip: 'Рыночная стоимость сегодня', format: 'money', on: true, total: true, strong: true},
+  {key: 'invested', title: 'Вложено, ₽', tip: 'Стоимость остатка по средней цене', format: 'money', muted: 'always'},
+  {key: 'paper', title: 'Бумажная, ₽', tip: 'Бумажная: изменение за период по тому, что держите сейчас', format: 'signed', total: true},
+  {key: 'realized', title: 'Зафиксировано, ₽', tip: 'Зафиксировано: продажи, погашения, комиссии и вариационная маржа, то, что уже не зависит от цены', format: 'signed', total: true},
+  {key: 'income', title: 'Выплаты, ₽', tip: 'Дивиденды и купоны за период за вычетом налогов на них', format: 'money', total: true, muted: 'zero'},
+  {key: 'profit', title: 'Прибыль, ₽', tip: 'Бумажная + зафиксировано + выплаты за период', format: 'signed', on: true, total: true, strong: true},
+  {key: 'share', title: 'Доля', tip: 'Доля в стоимости выбранных счетов', format: 'share'},
 ]
+const optional = columns.filter(c => c.key !== 'ticker')
+
+// Выбор колонок запоминается в localStorage: список включённых ключей. Не прочиталось или не то
+// внутри — набор по умолчанию; незнакомые ключи пропускаются, колонки не из списка выключены.
+const columnsStorage = 'positions.columns.v1'
+function defaultColumns(): ColumnKey[] {
+  return optional.filter(c => c.on).map(c => c.key)
+}
+function loadColumns(): ColumnKey[] {
+  try {
+    const raw = localStorage.getItem(columnsStorage)
+    if (raw === null) return defaultColumns()
+    const saved: unknown = JSON.parse(raw)
+    if (!Array.isArray(saved)) return defaultColumns()
+    return optional.filter(c => saved.includes(c.key)).map(c => c.key)
+  } catch {
+    return defaultColumns()
+  }
+}
+const enabled = ref<ColumnKey[]>(loadColumns())
+watch(enabled, keys => {
+  try {
+    localStorage.setItem(columnsStorage, JSON.stringify(keys))
+  } catch {
+    // Не запомнилось: выбор действует до закрытия окна.
+  }
+})
+const shown = computed(() => columns.filter(c => c.key === 'ticker' || enabled.value.includes(c.key)))
+
+// Список колонок под кнопкой «Колонки»: закрывается кликом мимо и Escape.
+const picking = ref(false)
+const picker = ref<HTMLElement | null>(null)
+function closeOutside(e: MouseEvent) {
+  if (picking.value && picker.value && !picker.value.contains(e.target as Node)) picking.value = false
+}
+onMounted(() => document.addEventListener('mousedown', closeOutside))
+onBeforeUnmount(() => document.removeEventListener('mousedown', closeOutside))
 
 const groups = [
   {kind: 'etf', title: 'Фонды'},
@@ -60,6 +114,7 @@ watch([() => props.accountIDs, () => props.period, dataVersion], async ([ids, pe
 }, {immediate: true})
 
 // Сортировка: повторный клик по той же колонке меняет направление. Сортируется внутри групп.
+// По умолчанию по стоимости, а если она скрыта, по бумаге.
 const sortKey = ref<ColumnKey>('value')
 const sortDesc = ref(true)
 function sortBy(key: ColumnKey) {
@@ -70,6 +125,12 @@ function sortBy(key: ColumnKey) {
     sortDesc.value = key !== 'ticker'
   }
 }
+// Колонку, по которой сортировали, скрыли: сортировка по умолчанию.
+watch(shown, cols => {
+  if (cols.some(c => c.key === sortKey.value)) return
+  sortKey.value = cols.some(c => c.key === 'value') ? 'value' : 'ticker'
+  sortDesc.value = sortKey.value !== 'ticker'
+}, {immediate: true})
 function sortIcon(key: ColumnKey) {
   if (sortKey.value !== key) return ''
   return sortDesc.value ? '↓' : '↑'
@@ -94,24 +155,66 @@ const visible = computed(() =>
 
 // Итоги групп и всей таблицы считает Go: окно деньги не складывает.
 // Итог группы — по всем её позициям, вместе с закрытыми, даже когда они скрыты.
+type Totals = Record<TotalKey, string>
+const noTotals: Totals = {value: '', paper: '', realized: '', income: '', profit: ''}
 const grouped = computed(() => {
-  if (noGroups.value) return [{kind: 'all', title: '', rows: visible.value, value: '', paper: '', realized: '', income: '', profit: ''}]
+  if (noGroups.value) return [{kind: 'all', title: '', rows: visible.value, totals: noTotals}]
   return groups
     .map(g => {
       const total = table.value?.groups?.find(t => t.kind === g.kind)
       const rows = visible.value.filter(p => p.kind === g.kind)
-      return {
-        ...g,
-        rows,
-        value: total?.value ?? '',
-        paper: total?.paper ?? '',
-        realized: total?.realized ?? '',
-        income: total?.income ?? '',
-        profit: total?.profit ?? '',
-      }
+      return {...g, rows, totals: total ?? noTotals}
     })
     .filter(g => g.rows.length > 0)
 })
+const tableTotals = computed<Totals>(() => {
+  const t = table.value
+  if (!t) return noTotals
+  return {value: t.totalValue, paper: t.totalPaper, realized: t.totalRealized, income: t.totalIncome, profit: t.totalProfit}
+})
+
+// Итог колонки в строке группы или «Итого»: рубли, со знаком и цветом у signed. Без итога — пусто.
+function totalText(c: Column, totals: Totals): string {
+  if (!c.total) return ''
+  const v = totals[c.key as TotalKey]
+  return c.format === 'signed' ? signedRub(v) : rub(v)
+}
+function totalClass(c: Column, totals: Totals): string {
+  return c.total && c.format === 'signed' ? tone(totals[c.key as TotalKey]) : ''
+}
+
+// Ячейка бумаги по формату колонки (кроме «Бумаги» и доли: у них своя разметка).
+function cellText(c: Column, p: Position): string {
+  const v = p[c.key as Exclude<ColumnKey, 'ticker'>] as string
+  if (c.format === 'count') return count(v)
+  return c.format === 'signed' ? signedRub(v) : rub(v)
+}
+function cellClass(c: Column, p: Position): string[] {
+  const v = p[c.key as Exclude<ColumnKey, 'ticker'>] as string
+  const result: string[] = []
+  if (c.strong) result.push('strong')
+  if (c.muted === 'always' || (c.muted === 'zero' && Number(v) === 0)) result.push('muted')
+  if (c.format === 'signed') result.push(tone(v))
+  return result
+}
+
+// Строка «На уровне счёта»: подпись в колонке «Бумага», числа в колонках filled. Подпись занимает
+// и пустые колонки до первого числа, пустые колонки между числами и после них сливаются в одну ячейку.
+// Скрытая колонка не показывается, её число тоже.
+type Span = {key: ColumnKey; colspan: number; empty: boolean}
+function spans(filled: ColumnKey[]): Span[] {
+  const result: Span[] = []
+  for (const c of shown.value) {
+    const last = result[result.length - 1]
+    const has = c.key === 'ticker' || filled.includes(c.key)
+    if (!has && last && (last.key === 'ticker' || last.empty)) {
+      last.colspan++
+      continue
+    }
+    result.push({key: c.key, colspan: 1, empty: !has})
+  }
+  return result
+}
 
 const unexplainedHelp =
   'Брокер не отдаёт через API некоторые операции (например, налог при закрытии ИИС). ' +
@@ -140,6 +243,20 @@ function shareWidth(s: string): string {
       <h2 class="label">Бумаги · {{ visible.length }}</h2>
       <label class="check"><input type="checkbox" v-model="showClosed" /> Закрытые позиции</label>
       <label class="check"><input type="checkbox" v-model="noGroups" /> Без групп</label>
+      <div ref="picker" class="picker" @keydown.esc="picking = false">
+        <button type="button" class="picker-toggle" aria-haspopup="true" :aria-expanded="picking" @click="picking = !picking">
+          Колонки
+          <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true">
+            <path d="M2.5 4.5l3.5 3.5 3.5-3.5" fill="none" stroke="var(--fg)" stroke-width="1.6" />
+          </svg>
+        </button>
+        <div v-if="picking" class="popup">
+          <label v-for="c in optional" :key="c.key" class="item" :title="c.tip">
+            <input type="checkbox" :value="c.key" v-model="enabled" />
+            <span>{{ c.title }}</span>
+          </label>
+        </div>
+      </div>
     </div>
 
     <p v-if="error" class="message error">{{ error }}</p>
@@ -149,7 +266,7 @@ function shareWidth(s: string): string {
       <table>
         <thead>
           <tr>
-            <th v-for="c in columns" :key="c.key" :class="{num: c.key !== 'ticker'}" :aria-sort="ariaSort(c.key)">
+            <th v-for="c in shown" :key="c.key" :class="{num: c.key !== 'ticker'}" :aria-sort="ariaSort(c.key)">
               <button type="button" class="sort" :class="{active: sortKey === c.key}" :title="c.tip" @click="sortBy(c.key)">
                 {{ c.title }}<span class="arrow">{{ sortIcon(c.key) }}</span>
               </button>
@@ -159,97 +276,92 @@ function shareWidth(s: string): string {
 
         <tbody v-for="g in grouped" :key="g.kind">
           <tr v-if="!noGroups" class="group">
-            <th scope="rowgroup">
-              <button type="button" class="toggle" :aria-expanded="open[g.kind]" @click="open[g.kind] = !open[g.kind]">
-                {{ open[g.kind] ? '▾' : '▸' }} {{ g.title }} <span class="muted">· {{ g.rows.length }}</span>
-              </button>
-            </th>
-            <td></td>
-            <td class="num">{{ rub(g.value) }}</td>
-            <td></td>
-            <td class="num" :class="tone(g.paper)">{{ signedRub(g.paper) }}</td>
-            <td class="num" :class="tone(g.realized)">{{ signedRub(g.realized) }}</td>
-            <td class="num">{{ rub(g.income) }}</td>
-            <td class="num" :class="tone(g.profit)">{{ signedRub(g.profit) }}</td>
-            <td></td>
+            <template v-for="c in shown" :key="c.key">
+              <th v-if="c.key === 'ticker'" scope="rowgroup">
+                <button type="button" class="toggle" :aria-expanded="open[g.kind]" @click="open[g.kind] = !open[g.kind]">
+                  {{ open[g.kind] ? '▾' : '▸' }} {{ g.title }} <span class="muted">· {{ g.rows.length }}</span>
+                </button>
+              </th>
+              <td v-else-if="c.total" class="num" :class="totalClass(c, g.totals)">{{ totalText(c, g.totals) }}</td>
+              <td v-else></td>
+            </template>
           </tr>
           <template v-if="noGroups || open[g.kind]">
             <tr v-for="p in g.rows" :key="p.key" :class="{closed: p.closed}">
-              <td class="security">
-                <SecurityAvatar
-                  class="avatar"
-                  :logo="p.kind === 'currency' ? '' : p.logo"
-                  :name="p.name"
-                  :ticker="p.ticker"
-                  :color="p.kind === 'currency' ? '' : p.color"
-                  :text="avatarText(p)"
-                />
-                <span class="name">{{ p.name || p.ticker }}</span>
-                <span v-if="p.name" class="ticker">{{ p.ticker }}</span>
-              </td>
-              <td class="num muted">{{ count(p.quantity) }}</td>
-              <td class="num strong">{{ rub(p.value) }}</td>
-              <td class="num muted">{{ rub(p.invested) }}</td>
-              <td class="num" :class="tone(p.paper)">{{ signedRub(p.paper) }}</td>
-              <td class="num" :class="tone(p.realized)">{{ signedRub(p.realized) }}</td>
-              <td class="num" :class="{muted: Number(p.income) === 0}">{{ rub(p.income) }}</td>
-              <td class="num strong" :class="tone(p.profit)">{{ signedRub(p.profit) }}</td>
-              <td class="num">
-                <span class="share">
-                  <span>{{ p.share ? `${rub(p.share)}%` : '—' }}</span>
-                  <span class="share-bar" aria-hidden="true"><span :style="{width: shareWidth(p.share)}"></span></span>
-                </span>
-              </td>
+              <template v-for="c in shown" :key="c.key">
+                <td v-if="c.key === 'ticker'" class="security">
+                  <SecurityAvatar
+                    class="avatar"
+                    :logo="p.kind === 'currency' ? '' : p.logo"
+                    :name="p.name"
+                    :ticker="p.ticker"
+                    :color="p.kind === 'currency' ? '' : p.color"
+                    :text="avatarText(p)"
+                  />
+                  <span class="name">{{ p.name || p.ticker }}</span>
+                  <span v-if="p.name" class="ticker">{{ p.ticker }}</span>
+                </td>
+                <td v-else-if="c.format === 'share'" class="num">
+                  <span class="share">
+                    <span>{{ p.share ? `${rub(p.share)}%` : '—' }}</span>
+                    <span class="share-bar" aria-hidden="true"><span :style="{width: shareWidth(p.share)}"></span></span>
+                  </span>
+                </td>
+                <td v-else class="num" :class="cellClass(c, p)">{{ cellText(c, p) }}</td>
+              </template>
             </tr>
           </template>
         </tbody>
 
         <tbody>
           <tr class="group">
-            <th scope="rowgroup" :colspan="columns.length">На уровне счёта</th>
+            <th scope="rowgroup" :colspan="shown.length">На уровне счёта</th>
           </tr>
           <tr class="dashed">
-            <td colspan="7">Комиссии и налоги без бумаги</td>
-            <td class="num muted">{{ signedRub(table.accountLevel) }}</td>
-            <td></td>
+            <template v-for="s in spans(['profit'])" :key="s.key">
+              <td v-if="s.key === 'ticker'" :colspan="s.colspan">Комиссии и налоги без бумаги</td>
+              <td v-else-if="s.empty" :colspan="s.colspan"></td>
+              <td v-else class="num muted">{{ signedRub(table.accountLevel) }}</td>
+            </template>
           </tr>
           <tr v-if="table.overnight" class="dashed">
-            <td colspan="7">Овернайт</td>
-            <td class="num muted">{{ signedRub(table.overnight) }}</td>
-            <td></td>
+            <template v-for="s in spans(['profit'])" :key="s.key">
+              <td v-if="s.key === 'ticker'" :colspan="s.colspan">Овернайт</td>
+              <td v-else-if="s.empty" :colspan="s.colspan"></td>
+              <td v-else class="num muted">{{ signedRub(table.overnight) }}</td>
+            </template>
           </tr>
           <tr v-if="table.other" class="dashed">
-            <td colspan="7">Прочие операции по счёту</td>
-            <td class="num muted">{{ signedRub(table.other) }}</td>
-            <td></td>
+            <template v-for="s in spans(['profit'])" :key="s.key">
+              <td v-if="s.key === 'ticker'" :colspan="s.colspan">Прочие операции по счёту</td>
+              <td v-else-if="s.empty" :colspan="s.colspan"></td>
+              <td v-else class="num muted">{{ signedRub(table.other) }}</td>
+            </template>
           </tr>
           <tr class="dashed">
-            <td colspan="2">
-              Необъяснённое расхождение <HelpMark :text="unexplainedHelp" />
-              <span v-if="Number(table.unexplained) === 0" class="badge">Сходится</span>
-            </td>
-            <td class="num muted">{{ signedRub(table.unexplained) }}</td>
-            <td colspan="4"></td>
-            <td class="num muted">{{ table.unexplainedProfit ? signedRub(table.unexplainedProfit) : '—' }}</td>
-            <td></td>
+            <template v-for="s in spans(['value', 'profit'])" :key="s.key">
+              <td v-if="s.key === 'ticker'" :colspan="s.colspan">
+                Необъяснённое расхождение <HelpMark :text="unexplainedHelp" />
+                <span v-if="Number(table.unexplained) === 0" class="badge">Сходится</span>
+              </td>
+              <td v-else-if="s.empty" :colspan="s.colspan"></td>
+              <td v-else-if="s.key === 'value'" class="num muted">{{ signedRub(table.unexplained) }}</td>
+              <td v-else class="num muted">{{ table.unexplainedProfit ? signedRub(table.unexplainedProfit) : '—' }}</td>
+            </template>
           </tr>
         </tbody>
 
         <tfoot>
           <tr>
-            <th scope="row">Итого</th>
-            <td></td>
-            <td class="num">{{ rub(table.totalValue) }}</td>
-            <td></td>
-            <td class="num" :class="tone(table.totalPaper)">{{ signedRub(table.totalPaper) }}</td>
-            <td class="num" :class="tone(table.totalRealized)">{{ signedRub(table.totalRealized) }}</td>
-            <td class="num">{{ rub(table.totalIncome) }}</td>
-            <td class="num" :class="tone(table.totalProfit)">{{ signedRub(table.totalProfit) }}</td>
-            <td></td>
+            <template v-for="c in shown" :key="c.key">
+              <th v-if="c.key === 'ticker'" scope="row">Итого</th>
+              <td v-else-if="c.total" class="num" :class="totalClass(c, tableTotals)">{{ totalText(c, tableTotals) }}</td>
+              <td v-else></td>
+            </template>
           </tr>
           <!-- Закрытые позиции скрыты, но их прибыль уже в итогах групп и таблицы: говорим, сколько. -->
           <tr v-if="!showClosed && table.closedProfit" class="footnote">
-            <td :colspan="columns.length">В итог входит {{ signedRub(table.closedProfit) }} ₽ по закрытым позициям. Включите «Закрытые позиции», чтобы увидеть их.</td>
+            <td :colspan="shown.length">В итог входит {{ signedRub(table.closedProfit) }} ₽ по закрытым позициям. Включите «Закрытые позиции», чтобы увидеть их.</td>
           </tr>
         </tfoot>
       </table>
@@ -286,6 +398,44 @@ function shareWidth(s: string): string {
   margin: 0;
   accent-color: var(--fg);
 }
+.picker {
+  position: relative;
+}
+.picker-toggle {
+  height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  background: transparent;
+  cursor: pointer;
+}
+.popup {
+  position: absolute;
+  top: 34px;
+  right: 0;
+  z-index: 40;
+  min-width: 220px;
+  padding: 6px 0;
+  background: var(--panel);
+  border: 1px solid var(--fg);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, .35);
+}
+.item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.item input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--fg);
+}
 .message {
   margin: 0;
   padding: 12px;
@@ -296,9 +446,10 @@ function shareWidth(s: string): string {
 .scroll {
   overflow-x: auto;
 }
+/* Ширина по содержимому видимых колонок: ячейки не переносятся (nowrap), поэтому таблица не сжимается
+   уже текста, а когда колонок много и окно узкое, прокручивается в .scroll. */
 table {
   width: 100%;
-  min-width: 1000px;
   border-collapse: collapse;
 }
 th, td {
