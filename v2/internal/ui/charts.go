@@ -71,8 +71,8 @@ func valueChart(d *load.Data, base string, from time.Time, accountIDs []string, 
 type Comparison struct {
 	From           string  `json:"from"`           // начало периода, "2006-01-02"
 	CompareFrom    string  `json:"compareFrom"`    // день, с которого идёт сравнение, если индекс начинается позже From; иначе пусто
-	TWR            []Point `json:"twr"`            // рост портфеля, %; разница последних точек с Index — VsIndex
-	Index          []Point `json:"index"`          // рост индекса, %
+	TWR            []Point `json:"twr"`            // рост портфеля, % (с накануне сравнения, см. growthStart); разница последних точек с Index — VsIndex
+	Index          []Point `json:"index"`          // рост индекса, %, с того же дня, что TWR
 	VsIndex        string  `json:"vsIndex"`        // рост портфеля минус рост индекса, п.п.
 	ShadowTrades   Shadow  `json:"shadowTrades"`   // акции, облигации, фонды и их тень по сделкам
 	ShadowDeposits Shadow  `json:"shadowDeposits"` // стоимость и тень по пополнениям
@@ -101,7 +101,7 @@ func comparison(d *load.Data, index series.Series, base string, accountIDs []str
 	if err != nil {
 		return Comparison{}, err
 	}
-	rows, values, err := pnl.Values(input(d, base), accountIDs, from, today)
+	rows, values, err := pnl.Values(input(d, base), accountIDs, from.AddDate(0, 0, -1), today)
 	if err != nil {
 		return Comparison{}, err
 	}
@@ -124,8 +124,9 @@ func comparison(d *load.Data, index series.Series, base string, accountIDs []str
 	}
 
 	in, out := ledger.DepositsAndWithdrawals(events)
-	growth := metrics.TWR(values, in, out, cmpFrom, today)
-	indexGrowth := metrics.TWR(index, nil, nil, cmpFrom, today)
+	start := growthStart(index, cmpFrom)
+	growth := metrics.TWR(values, in, out, start, today)
+	indexGrowth := metrics.TWR(index, nil, nil, start, today)
 	result := Comparison{
 		From:           from.Format(time.DateOnly),
 		TWR:            percentPoints(growth),
@@ -138,6 +139,17 @@ func comparison(d *load.Data, index series.Series, base string, accountIDs []str
 		result.CompareFrom = cmpFrom.Format(time.DateOnly)
 	}
 	return result, nil
+}
+
+// growthStart — с какого дня считать рост портфеля и индекса: накануне начала сравнения cmpFrom, как
+// в «Других показателях» и «Итого» таблицы бумаг, если на этот день у индекса есть значение (его последняя
+// точка не позже); иначе (индекс начинается в cmpFrom) — с cmpFrom. Оба ряда — с одного дня.
+func growthStart(index series.Series, cmpFrom time.Time) time.Time {
+	before := cmpFrom.AddDate(0, 0, -1)
+	if _, ok := index.At(before); ok {
+		return before
+	}
+	return cmpFrom
 }
 
 // toShadow — линия и тень с дня from и разница между ними на последнюю дату.

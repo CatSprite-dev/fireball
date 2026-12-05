@@ -17,7 +17,7 @@ import (
 // Metrics — «Другие показатели» выбранных счетов за период: всё с первого дня периода, от индекса
 // не зависит. Деньги и проценты — строкой с двумя знаками.
 type Metrics struct {
-	MWR string `json:"mwr"` // доходность, взвешенная по деньгам, % годовых; пусто, если не посчитать
+	MWR string `json:"mwr"` // доходность, взвешенная по деньгам, % годовых; пусто, если не посчитать или отрезок короче года
 
 	// Комиссии и налоги за период, ₽ со знаком: списания с минусом, возвраты с плюсом.
 	Fees        string `json:"fees"`        // все комиссии
@@ -35,7 +35,7 @@ type Metrics struct {
 
 	// Коэффициент Калмара: годовой TWR / |макс. просадка|, по тому же ряду, что просадка, но годовой рост —
 	// по дням с первой операции выбранных счетов, если она позже начала периода (activeFrom).
-	// Пусто, если таких дней меньше года или просадки не было.
+	// Пусто, если таких дней меньше года (minAnnualDays) или просадки не было.
 	Calmar       string `json:"calmar"`       // "0.32"
 	CalmarAnnual string `json:"calmarAnnual"` // годовой TWR, %: "10.00"
 }
@@ -57,14 +57,22 @@ func indicators(d *load.Data, base string, accountIDs []string, period string) (
 	if err != nil {
 		return Metrics{}, err
 	}
-	_, values, err := pnl.Values(input(d, base), accountIDs, from, today)
+	// Ряд с накануне периода, как TWR в «Итого» таблицы бумаг: те же дни, что прибыль за период.
+	before := from.AddDate(0, 0, -1)
+	_, values, err := pnl.Values(input(d, base), accountIDs, before, today)
 	if err != nil {
 		return Metrics{}, err
 	}
+	// Годовые — только на отрезке от года (GIPS: доходность короче года в годовые не переводится).
+	// Отрезок — с начала периода или с первой операции, если она позже; для «Всё время» — вся история.
+	active := activeFrom(events, from)
+	annual := !today.Before(active.AddDate(0, 0, minAnnualDays))
 
 	var result Metrics
-	if r, err := metrics.MWR(values, ledger.NetDeposits(events), from, today); err == nil {
-		result.MWR = decimal.NewFromFloat(r * 100).StringFixed(2)
+	if annual {
+		if r, err := metrics.MWR(values, ledger.NetDeposits(events), before, today); err == nil {
+			result.MWR = decimal.NewFromFloat(r * 100).StringFixed(2)
+		}
 	}
 
 	costs := pnl.CostsFor(d.Portfolio.Events, accountIDs, from, today)
@@ -72,7 +80,7 @@ func indicators(d *load.Data, base string, accountIDs []string, period string) (
 	result.Taxes, result.IncomeTaxes, result.OtherTaxes = costs.Taxes().StringFixed(2), costs.IncomeTaxes.StringFixed(2), costs.OtherTaxes.StringFixed(2)
 
 	in, out := ledger.DepositsAndWithdrawals(events)
-	growth := metrics.TWR(values, in, out, from, today)
+	growth := metrics.TWR(values, in, out, before, today)
 	dd := metrics.MaxDrawdown(growth)
 	result.Drawdown = dd.Depth.Neg().Mul(decimal.NewFromInt(100)).StringFixed(2)
 	if !dd.Depth.IsZero() {
@@ -81,11 +89,14 @@ func indicators(d *load.Data, base string, accountIDs []string, period string) (
 			result.DrawdownRecovered = dd.Recovered.Format(time.DateOnly)
 		}
 	}
-	if c, ok := metrics.CalmarRatio(since(growth, activeFrom(events, from))); ok {
+	if c, ok := metrics.CalmarRatio(since(growth, active)); annual && ok {
 		result.Calmar, result.CalmarAnnual = c.Ratio.StringFixed(2), c.Annual.Mul(decimal.NewFromInt(100)).StringFixed(2)
 	}
 	return result, nil
 }
+
+// minAnnualDays — короче скольких дней отрезок не переводится в годовые (MWR, Калмар).
+const minAnnualDays = 365
 
 // periodStart — первый день периода. Для "all" — день первой операции; нет операций — сегодня.
 func periodStart(period string, today time.Time, events []ledger.Event) (time.Time, error) {

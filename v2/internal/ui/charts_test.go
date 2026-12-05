@@ -182,3 +182,47 @@ func TestValueStart(t *testing.T) {
 		}
 	}
 }
+
+// TWR портфеля на карточке «Портфель, TWR» (последняя точка Comparison.TWR) и в «Итого» таблицы бумаг
+// за один период совпадают: оба с накануне периода. Период «12М» с 20 января 2025 по 20 января 2026.
+// 15 января 2025 внесено 1000 и куплено 10 по 100; 20 января (первый день периода) цена 110;
+// 1 июня внесено ещё 1000; 1 сентября цена 121. TWR: 20 января 1100 / 1000 = 1.1, пополнение рост
+// не меняет, 1 сентября (1210 + 1000) / (1100 + 1000) = 1.0524; 1.1 × 1.0524 − 1 = 15.76%.
+// С первого дня периода, как раньше, рост 20 января пропал бы: 5.24%. Индекс есть и до периода,
+// поэтому и его рост — с 19 января, того же дня.
+func TestComparisonTWRMatchesTable(t *testing.T) {
+	today := day(2026, time.January, 20)
+	events := []ledger.Event{
+		at(ledger.KindDeposit, "", "1000", "", day(2025, time.January, 15)),
+		at(ledger.KindBuy, "a", "-1000", "10", day(2025, time.January, 15)),
+		at(ledger.KindDeposit, "", "1000", "", day(2025, time.June, 1)),
+	}
+	m := &load.Market{Prices: map[string]series.Series{"a": prices(
+		day(2025, time.January, 15), "100", day(2025, time.January, 20), "110", day(2025, time.September, 1), "121",
+	)}}
+	d := data(&load.Portfolio{Events: events}, m, nil, today)
+	index := prices(day(2024, time.January, 1), "1000", day(2025, time.January, 19), "1000", day(2026, time.January, 20), "1050")
+
+	cmp, err := comparison(d, index, "RUB", []string{"acc"}, "12m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	from, err := periodStart("12m", today, events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := positionTable(d, "RUB", from, []string{"acc"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := cmp.TWR[len(cmp.TWR)-1].Value
+	if card != "15.76" || table.TotalTWR != card {
+		t.Errorf("TWR: карточка %s, «Итого» %s; want 15.76 в обоих", card, table.TotalTWR)
+	}
+	if cmp.TWR[0].Date != "2025-01-19" || cmp.Index[0].Date != "2025-01-19" || cmp.Index[len(cmp.Index)-1].Value != "5.00" {
+		t.Errorf("ряды с %s и %s, индекс %s; want оба с 2025-01-19, индекс 5.00", cmp.TWR[0].Date, cmp.Index[0].Date, cmp.Index[len(cmp.Index)-1].Value)
+	}
+	if cmp.CompareFrom != "" {
+		t.Errorf("CompareFrom = %q, want пусто: индекс есть с начала периода", cmp.CompareFrom)
+	}
+}

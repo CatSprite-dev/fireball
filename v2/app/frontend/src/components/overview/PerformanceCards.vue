@@ -35,8 +35,9 @@ const block = computed<Block>(() => {
   const i = indexInfo(index.value)
   switch (props.mode) {
     case 'vsIndex': {
-      // Обе линии графика начинаются с одного дня: с начала периода или с первого дня индекса.
-      const from = first(c?.twr)?.date ?? (c?.compareFrom || c?.from)
+      // Подпись — день начала периода или первый день индекса, если он позже. Первая точка линий обычно
+      // на день раньше (рост считается от стоимости накануне), её дату не показываем.
+      const from = c?.compareFrom || c?.from
       return {
         from,
         unit: 'в %',

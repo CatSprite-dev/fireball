@@ -18,7 +18,8 @@ const taxesHelp = computed(() => {
   const base = 'Все налоги за период, возвраты и коррекции с плюсом'
   return p ? `${base}. С выплат (дивиденды, купоны): ${signedRub(p.incomeTaxes)} ₽, НДФЛ и прочие: ${signedRub(p.otherTaxes)} ₽` : base
 })
-// Просадка и Калмар — по росту портфеля (TWR) с первого дня периода, до налогов.
+// Просадка и Калмар — по росту портфеля (TWR) с накануне периода, до налогов. MWR и Калмар пустые
+// на отрезке короче года: тогда «—».
 const drawdownHelp = computed(() => {
   const base = 'Самое сильное падение портфеля: от лучшего момента до худшего дня после него. Считается до налогов.'
   const p = props.metrics
@@ -64,7 +65,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
 
     <div class="metric">
       <span class="label">MWR, годовых <HelpMark text="Доходность на ваши реальные деньги с учётом сроков пополнений и выводов, в пересчёте на год. До налогов, как индекс MCFTR: удержанный налог считается выводом денег" /></span>
-      <span class="number" :class="tone(metrics?.mwr)">{{ signedPercent(metrics?.mwr) }}</span>
+      <span class="number" :class="tone(metrics?.mwr)">{{ metrics?.mwr ? signedPercent(metrics.mwr) : '—' }}</span>
       <span class="note muted">на ваши деньги</span>
     </div>
 

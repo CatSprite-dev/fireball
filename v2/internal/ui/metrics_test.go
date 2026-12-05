@@ -304,7 +304,9 @@ func TestTaxesAreWithdrawals(t *testing.T) {
 			}
 			return &load.Portfolio{Events: list}
 		}
-		today := day(time.December, 31)
+		// до 10 января 2026, ровно год: MWR годовых считается только на отрезке от года, а с 10 января
+		// по 31 декабря (355 дней) он пустой, и сравнение «с налогом = с выводом» прошло бы на пустых строках.
+		today := time.Date(2026, time.January, 10, 0, 0, 0, 0, time.UTC)
 		m := &load.Market{Prices: map[string]series.Series{"fund": flat("100", day(time.January, 10), today)}}
 		index := flat("1000", day(time.January, 10), today)
 		run := func(kind ledger.OperationKind) (string, string, string) {
@@ -324,7 +326,7 @@ func TestTaxesAreWithdrawals(t *testing.T) {
 		taxTWR, taxMWR, taxShadow := run(ledger.KindTax)
 		outTWR, outMWR, _ := run(ledger.KindWithdrawal)
 		// брутто: 1000 → 1100, +10 %.
-		if grossTWR != "10.00" || taxTWR != grossTWR || taxTWR != outTWR || taxMWR != outMWR {
+		if grossTWR != "10.00" || taxTWR != grossTWR || taxTWR != outTWR || taxMWR == "" || taxMWR != outMWR {
 			t.Errorf("TWR: без налога %s, с налогом %s, с выводом %s; MWR: с налогом %s, с выводом %s", grossTWR, taxTWR, outTWR, taxMWR, outMWR)
 		}
 		// «Призрак сделок»: тень продаёт индекс на дивиденд до налога — дельта как без налога.
@@ -409,5 +411,46 @@ func TestMetricsCalmarActiveDays(t *testing.T) {
 	young := data(p, m, nil, first.AddDate(0, 0, 300))
 	if got, err := indicators(young, "RUB", []string{"acc"}, "5y"); err != nil || got.Calmar != "" {
 		t.Errorf("счёт на 300 дней: Калмар %q, %v; want пусто", got.Calmar, err)
+	}
+}
+
+// Годовые только на отрезке от года (GIPS). Те же 2 года, что в TestMetricsCalmar: цена 100 → 125 → 100 → 121.
+// «6М» — меньше года: MWR годовых и Калмар пустые, хотя деньги и рост есть. «12М» — год: оба есть
+// (в последнем году цена 125 → 100 → 121, просадка 20 %).
+func TestMetricsAnnualOnlyFromYear(t *testing.T) {
+	msk := time.FixedZone("MSK", 3*60*60)
+	start := time.Date(2024, time.January, 1, 0, 0, 0, 0, time.UTC)
+	at := func(kind ledger.OperationKind, asset, amount, qty string) ledger.Event {
+		e := ledger.Event{
+			AccountID: "acc", Date: time.Date(2024, time.January, 1, 12, 0, 0, 0, msk), OperationKind: kind,
+			Amount:     money.Money{Amount: decimal.RequireFromString(amount), Currency: "RUB"},
+			BaseAmount: money.Money{Amount: decimal.RequireFromString(amount), Currency: "RUB"},
+		}
+		if asset != "" {
+			e.AssetUID, e.InstrumentUID, e.InstrumentKind = asset, asset+"-uid", ledger.InstrumentShare
+			e.Quantity = decimal.RequireFromString(qty)
+		}
+		return e
+	}
+	pt := func(days int, v string) series.Point {
+		return series.Point{Date: start.AddDate(0, 0, days), Value: decimal.RequireFromString(v)}
+	}
+	p := &load.Portfolio{Events: []ledger.Event{at(ledger.KindDeposit, "", "1000", ""), at(ledger.KindBuy, "a", "-1000", "10")}}
+	m := &load.Market{Prices: map[string]series.Series{"a": {pt(0, "100"), pt(243, "125"), pt(486, "100"), pt(730, "121")}}}
+	d := data(p, m, nil, start.AddDate(0, 0, 730))
+
+	half, err := indicators(d, "RUB", []string{"acc"}, "6m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if half.MWR != "" || half.Calmar != "" || half.CalmarAnnual != "" {
+		t.Errorf("6М: MWR %q, Калмар %q (%q %% в год); want пусто", half.MWR, half.Calmar, half.CalmarAnnual)
+	}
+	year, err := indicators(d, "RUB", []string{"acc"}, "12m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if year.MWR == "" || year.Calmar == "" || year.CalmarAnnual == "" {
+		t.Errorf("12М: MWR %q, Калмар %q (%q %% в год); want оба есть", year.MWR, year.Calmar, year.CalmarAnnual)
 	}
 }
