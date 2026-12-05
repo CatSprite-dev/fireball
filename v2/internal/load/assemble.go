@@ -81,14 +81,15 @@ func assemble(b *book, candles map[string][]tinvest.Candle, accrued map[string][
 	}
 
 	return &Data{
-		Portfolio:    &Portfolio{Accounts: b.accounts, Events: events, Currencies: b.cur, Rates: rates},
-		Market:       &Market{Prices: prices, Bonds: bonds},
-		Indexes:      indexes,
-		BrokerCash:   cash,
-		Catalog:      catalog,
-		Targets:      b.targets,
-		TargetPrices: targetPrices,
-		Today:        today,
+		Portfolio:      &Portfolio{Accounts: b.accounts, Events: events, Currencies: b.cur, Rates: rates},
+		Market:         &Market{Prices: prices, Bonds: bonds},
+		Indexes:        indexes,
+		BrokerCash:     cash,
+		Catalog:        catalog,
+		OperationNames: b.operationNames(catalog),
+		Targets:        b.targets,
+		TargetPrices:   targetPrices,
+		Today:          today,
 	}, nil
 }
 

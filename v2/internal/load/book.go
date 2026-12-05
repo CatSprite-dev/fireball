@@ -31,6 +31,7 @@ type book struct {
 	logos       map[string]bool   // имена логотипов, которые уже скачаны
 
 	bondCurrencies map[string]string // ключ облигации → валюта номинала; нет ключа — неизвестна
+	names          map[string]string // ID операции брокера → имя бумаги в ней (поле name); пустые не хранятся
 
 	targets       map[string][]Target      // ID счёта → цели Пропорций
 	targetEntries map[string]ExchangeEntry // uid инструмента из целей → карточка справочника биржи
@@ -55,9 +56,15 @@ func (l *Loader) readBook(ctx context.Context) (*book, error) {
 
 	data := make([]Account, 0, len(accounts))
 	ops := make(map[string][]tinvest.Operation, len(accounts))
+	names := make(map[string]string)
 	for _, acc := range accounts {
 		if ops[acc.ID], err = l.readOperations(ctx, acc.ID); err != nil {
 			return nil, err
+		}
+		for _, op := range ops[acc.ID] {
+			if op.Name != "" {
+				names[op.ID] = op.Name
+			}
 		}
 		closed := acc.Status == string(tinvest.AccountStatusClosed)
 		var portfolio *tinvest.Portfolio
@@ -108,6 +115,7 @@ func (l *Loader) readBook(ctx context.Context) (*book, error) {
 		accounts: data, events: events, cur: cur, currencies: currencies,
 		instruments: instruments, indexUIDs: indexUIDs, logos: logos,
 		bondCurrencies: bondCurrencies, targets: targets, targetEntries: targetEntries,
+		names: names,
 	}, nil
 }
 

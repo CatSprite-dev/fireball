@@ -318,7 +318,7 @@ function shareWidth(s: string): string {
                     :text="avatarText(p)"
                   />
                   <span class="name">{{ p.name || p.ticker }}</span>
-                  <span v-if="p.name" class="ticker">{{ p.ticker }}</span>
+                  <span v-if="p.name && p.ticker" class="ticker">{{ p.ticker }}</span>
                 </td>
                 <td v-else-if="c.format === 'share'" class="num">
                   <span class="share">

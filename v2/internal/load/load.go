@@ -85,8 +85,11 @@ type Data struct {
 	Indexes    map[string]series.Series   // тикер индекса → значения по торговым дням; индекса может не быть
 	BrokerCash map[string]decimal.Decimal // ID счёта → деньги в базовой валюте у брокера; у закрытого 0
 	Catalog    map[string]CatalogEntry    // ключ позиции → тикер, имя, логотип, цвет
-	Exchange   []ExchangeEntry            // справочник биржи: акции, облигации, фонды; пусто, пока не скачан
-	Targets    map[string][]Target        // ID счёта → цели Пропорций в сохранённом порядке
+	// OperationNames — имя бумаги, которой нет в каталоге (брокер не находит инструмент): поле name
+	// её последней сделки, без сделок — последней операции с именем. Нет имени — нет записи.
+	OperationNames map[string]string
+	Exchange       []ExchangeEntry     // справочник биржи: акции, облигации, фонды; пусто, пока не скачан
+	Targets        map[string][]Target // ID счёта → цели Пропорций в сохранённом порядке
 	// TargetPrices — последняя свеча каждого инструмента из целей: цена закрытия в валюте торгов,
 	// у облигаций — в % от номинала; дата — день свечи. Свечей нет — нет и записи.
 	TargetPrices map[string]series.Point

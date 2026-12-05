@@ -206,6 +206,33 @@ func TestPositionReturns(t *testing.T) {
 	})
 }
 
+// Бумаги нет в каталоге (брокер больше не находит инструмент): имя — из её операций
+// (load.Data.OperationNames), тикер пустой. Без имени — ключ, как раньше.
+func TestPositionWithoutCatalog(t *testing.T) {
+	d := data(&load.Portfolio{Events: []ledger.Event{
+		at(ledger.KindBuy, "a", "-1000", "10", day(2026, time.January, 15)),
+		at(ledger.KindBuy, "b", "-1000", "10", day(2026, time.January, 15)),
+	}}, &load.Market{Prices: map[string]series.Series{
+		"a": prices(day(2026, time.January, 15), "100"),
+		"b": prices(day(2026, time.January, 15), "100"),
+	}}, nil, day(2026, time.March, 31))
+	d.OperationNames = map[string]string{"a": "Российские облигации"}
+	got, err := positionTable(d, "RUB", day(2026, time.March, 1), []string{"acc"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := make(map[string]Position)
+	for _, r := range got.Positions {
+		rows[r.Key] = r
+	}
+	if a := rows["a"]; a.Name != "Российские облигации" || a.Ticker != "" {
+		t.Errorf("a: имя %q, тикер %q; want имя из операций, тикер пустой", a.Name, a.Ticker)
+	}
+	if b := rows["b"]; b.Name != "" || b.Ticker != "b" {
+		t.Errorf("b: имя %q, тикер %q; want ключ", b.Name, b.Ticker)
+	}
+}
+
 // Итоговая строка: ROI = прибыль / (стоимость накануне + пополнения за период); TWR портфеля по ряду
 // стоимости с накануне периода. Внесено 1000 и куплено 10 по 100 в январе; 10 марта внесено ещё 1000
 // (лежат рублями); 20 марта цена 120. Период — март. Прибыль 200; ROI = 200 / (1000 + 1000) = 10%.

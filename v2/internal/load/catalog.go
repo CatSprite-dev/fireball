@@ -36,3 +36,31 @@ func (b *book) catalog(base string) map[string]CatalogEntry {
 	}
 	return result
 }
+
+// operationNames — имена бумаг, которых нет в каталоге (брокер больше не находит инструмент): имя бумаги
+// (поле name) в последней сделке по ней, а без сделок с именем — в последней операции с именем.
+// Нет имени — нет и записи. events идут по дате.
+func (b *book) operationNames(catalog map[string]CatalogEntry) map[string]string {
+	result := make(map[string]string)
+	traded := make(map[string]bool)
+	for _, e := range b.events {
+		key := ledger.PositionKey(e, b.cur.ByAsset)
+		if key == "" {
+			continue
+		}
+		if _, ok := catalog[key]; ok {
+			continue
+		}
+		name := b.names[e.OperationID]
+		if name == "" {
+			name = b.names[e.ParentID]
+		}
+		trade := e.OperationKind == ledger.KindBuy || e.OperationKind == ledger.KindSell
+		if name == "" || traded[key] && !trade {
+			continue
+		}
+		result[key] = name
+		traded[key] = traded[key] || trade
+	}
+	return result
+}

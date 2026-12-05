@@ -61,3 +61,41 @@ func TestCatalog(t *testing.T) {
 		t.Errorf("b нет в справочнике, но попала в каталог: %+v", got["b"])
 	}
 }
+
+// Бумаги «b» нет в справочнике: имя — поле name её последней сделки, комиссия после неё с другим
+// именем его не перебивает. «d» без сделок: имя из последней операции с именем (выплата), а не из
+// налога без имени после неё. У «a» запись в каталоге есть, имени из операций нет. У «c» имён нет — и записи нет.
+func TestOperationNames(t *testing.T) {
+	day := func(d int) time.Time { return time.Date(2026, time.March, d, 12, 0, 0, 0, time.UTC) }
+	event := func(id string, kind ledger.OperationKind, asset string, d int) ledger.Event {
+		return ledger.Event{
+			AccountID: "acc", OperationID: id, Date: day(d), OperationKind: kind,
+			InstrumentUID: asset + "-uid", AssetUID: asset, InstrumentKind: ledger.InstrumentETF,
+		}
+	}
+	b := &book{
+		events: []ledger.Event{
+			event("1", ledger.KindBuy, "b", 2),
+			event("4", ledger.KindBuy, "a", 3),
+			event("5", ledger.KindBuy, "c", 4),
+			event("2", ledger.KindSell, "b", 5),
+			event("3", ledger.KindFee, "b", 5),
+			event("6", ledger.KindDividend, "d", 6),
+			event("7", ledger.KindDividend, "d", 7),
+			event("8", ledger.KindTax, "d", 7),
+		},
+		names: map[string]string{
+			"1": "Старое имя фонда",
+			"2": "Российские облигации",
+			"3": "Имя в комиссии",
+			"4": "Акция А",
+			"6": "Старое имя D",
+			"7": "Бумага D",
+		},
+	}
+	got := b.operationNames(map[string]CatalogEntry{"a": {Ticker: "A", Name: "А"}})
+	want := map[string]string{"b": "Российские облигации", "d": "Бумага D"}
+	if len(got) != len(want) || got["b"] != want["b"] || got["d"] != want["d"] {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}

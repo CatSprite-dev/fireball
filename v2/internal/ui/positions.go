@@ -14,8 +14,8 @@ import (
 // Position — строка таблицы бумаг. Деньги и проценты — строкой.
 type Position struct {
 	Key      string `json:"key"`      // ключ позиции из книги
-	Ticker   string `json:"ticker"`   // тикер из каталога; нет в каталоге — ключ
-	Name     string `json:"name"`     // имя из каталога
+	Ticker   string `json:"ticker"`   // тикер из каталога; нет в каталоге — пусто, если есть имя из операций, иначе ключ
+	Name     string `json:"name"`     // имя из каталога; нет в каталоге — из операций (load.Data.OperationNames)
 	Logo     string `json:"logo"`     // адрес картинки логотипа "/logos/…"; пусто — логотипа нет
 	Color    string `json:"color"`    // фирменный цвет "#e31d24"; пусто — нет
 	Kind     string `json:"kind"`     // группа: etf, bond, share, futures, option, currency, other
@@ -140,6 +140,8 @@ func positionTable(d *load.Data, base string, from time.Time, accountIDs []strin
 		if c, ok := d.Catalog[pos.Key]; ok {
 			row.Ticker, row.Name, row.Color = c.Ticker, c.Name, c.Color
 			row.Logo = logoURL(c.Logo)
+		} else if name := d.OperationNames[pos.Key]; name != "" {
+			row.Ticker, row.Name = "", name
 		}
 		if row.Kind == "" {
 			row.Kind = string(ledger.InstrumentOther)
