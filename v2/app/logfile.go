@@ -64,7 +64,7 @@ func withLogFile(stderr io.Writer, dir string, maxSize int64) (w io.Writer, clos
 		newLogger(stderr, slog.LevelInfo).Warn("log file not opened", "error", err)
 		return stderr, func() {}
 	}
-	return io.MultiWriter(stderr, f), func() { f.Close() }
+	return io.MultiWriter(f, bestEffort{stderr}), func() { f.Close() }
 }
 
 func newLogger(w io.Writer, level slog.Level) *slog.Logger {
@@ -82,4 +82,15 @@ func (s *LogService) OpenLogFolder() error {
 		return withoutPath("open log folder", err)
 	}
 	return nil
+}
+
+// bestEffort пишет во вложенный writer и молчит об ошибках:
+// в Windows-сборке нет консоли, и запись в stderr всегда падает.
+type bestEffort struct {
+	w io.Writer
+}
+
+func (b bestEffort) Write(p []byte) (int, error) {
+	b.w.Write(p)
+	return len(p), nil
 }

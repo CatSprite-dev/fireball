@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"log"
 	"log/slog"
 	"os"
@@ -9,6 +10,27 @@ import (
 	"strings"
 	"testing"
 )
+
+type failWriter struct{}
+
+func (failWriter) Write(p []byte) (int, error) {
+	return 0, errors.New("no console")
+}
+
+func TestLogFileWrittenWhenStderrFails(t *testing.T) {
+	dir := t.TempDir()
+	w, closeLog := withLogFile(failWriter{}, dir, logMaxSize)
+	newLogger(w, slog.LevelInfo).Info("hello")
+	closeLog()
+
+	data, err := os.ReadFile(filepath.Join(dir, logName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "hello") {
+		t.Fatalf("log file is empty: %q", data)
+	}
+}
 
 func TestLogDir(t *testing.T) {
 	db := filepath.Join("data", "Fireball Outcome", "fireball.db")
