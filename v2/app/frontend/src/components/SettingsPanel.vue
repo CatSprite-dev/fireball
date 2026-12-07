@@ -2,6 +2,7 @@
 import {onBeforeUnmount, onMounted, ref} from 'vue'
 import {dateTime} from '../format'
 import {syncStatus} from '../data'
+import {LogService} from '../../bindings/github.com/CatSprite-dev/fireball/v2/app'
 
 // Панель «Настройки» справа поверх окна, как «Другие показатели»: токен и данные. Открывается и поверх
 // заглушки на всё окно (CoverScreen), поэтому выше её, но ниже полосы прогресса.
@@ -20,6 +21,16 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
 
 // «Скачать всё заново» — подтверждение прямо в панели.
 const confirming = ref(false)
+
+const logFolderFailed = ref(false)
+async function openLogFolder() {
+  logFolderFailed.value = false
+  try {
+    await LogService.OpenLogFolder()
+  } catch {
+    logFolderFailed.value = true
+  }
+}
 </script>
 
 <template>
@@ -59,6 +70,13 @@ const confirming = ref(false)
         Скачать всё заново
       </button>
       <p v-if="syncStatus?.result === 'error'" class="note muted">Последнее обновление не удалось: {{ syncStatus.error }}</p>
+    </section>
+
+    <section class="block">
+      <span class="label">Лог</span>
+      <button type="button" class="action" @click="openLogFolder">Открыть папку с логом</button>
+      <p class="note muted">Если что-то не работает, пришлите файл fireball.log разработчику.</p>
+      <p v-if="logFolderFailed" class="note neg">Не удалось открыть папку.</p>
     </section>
     <div class="rest"></div>
   </aside>

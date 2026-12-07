@@ -26,23 +26,43 @@ const baseCurrency = "RUB"
 var assets embed.FS
 
 func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	if err := run(logger); err != nil {
-		logger.Error("fatal", "error", err)
-		os.Exit(1)
-	}
+	os.Exit(start())
 }
 
-func run(logger *slog.Logger) error {
+// start настраивает лог: stderr и файл logs/fireball.log рядом с базой. Файл не открылся — только stderr,
+// запуск не останавливается. Стандартный log (туда пишет WebView2) идёт туда же через slog.
+func start() int {
+	logger := newLogger(os.Stderr, slog.LevelInfo)
+	slog.SetDefault(logger)
+	dbPath, err := prepare()
+	if err != nil {
+		logger.Error("fatal", "error", err)
+		return 1
+	}
+	dir := logDir(dbPath)
+	w, closeLog := withLogFile(os.Stderr, dir, logMaxSize)
+	defer closeLog()
+	logger = newLogger(w, slog.LevelInfo)
+	slog.SetDefault(logger)
+	// Wails на Info пишет строку на каждый файл фронтенда: ему только Warn и Error.
+	if err := run(logger, newLogger(w, slog.LevelWarn), dbPath, dir); err != nil {
+		logger.Error("fatal", "error", err)
+		return 1
+	}
+	return 0
+}
+
+// prepare читает необязательный .env (FIREBALL_DB может быть там) и даёт путь к базе.
+func prepare() (string, error) {
 	if _, err := os.Stat("../.env"); err == nil {
 		if err := godotenv.Load("../.env"); err != nil {
-			return fmt.Errorf("load ../.env: %w", err)
+			return "", fmt.Errorf("load ../.env: %w", err)
 		}
 	}
-	dbPath, err := store.Path()
-	if err != nil {
-		return err
-	}
+	return store.Path()
+}
+
+func run(logger, wailsLogger *slog.Logger, dbPath, logDir string) error {
 	// В пути имя пользователя: только на уровне Debug.
 	logger.Debug("db path", "path", dbPath)
 
@@ -77,8 +97,10 @@ func run(logger *slog.Logger) error {
 	app := application.New(application.Options{
 		Name:        "Fireball Outcome",
 		Description: "Честный учёт инвестиций для клиентов Т-Инвестиций",
+		Logger:      wailsLogger,
 		Services: []application.Service{
 			application.NewService(ui.NewPortfolioService(loader, keychain.Save, baseCurrency, logger)),
+			application.NewService(&LogService{dir: logDir}),
 		},
 		Assets: application.AssetOptions{
 			Handler:    application.AssetFileServerFS(assets),

@@ -33,6 +33,7 @@
    - подпись: нет, сознательно для пробы (macOS предупредит о неизвестном разработчике, Windows покажет SmartScreen);
    - Для README: если включён VPN и нет связи с брокером, выключить VPN или добавить tbank.ru в исключения;
    - ~~путь к базе по умолчанию~~ — сделано: `store.Path`, база в папке данных пользователя (macOS ~/Library/Application Support/Fireball Outcome, Windows %AppData%\Fireball Outcome), FIREBALL_DB только чтобы переопределить для разработки; `.env` необязателен;
+   - ~~лог в файл~~ — сделано: окно пишет лог и в stderr, и в `logs/fireball.log` рядом с базой (macOS `~/Library/Application Support/Fireball Outcome/logs`, Windows `%AppData%\Fireball Outcome\logs`), туда же стандартный `log` (WebView2) и системный логгер Wails (`Options.Logger`, уровень Warn: на Info он пишет строку на каждый файл фронтенда); при запуске больше 5 МБ — в `fireball.log.1`, старый `.1` удаляется; файл не открылся — только stderr и Warn; в настройках «Открыть папку с логом» и просьба прислать файл;
 9. **Вливание `v2` в `main`:** проверить, что CI не собирает Wails-часть; в `.github/workflows/release.yml` поменять `PROJECT: v2` на `"."`.
 10. **Проба на знакомых:** человек пробует сам по 3–4 задачам и записывает, где застрял; самому смотреть только первый запуск (экран токена).
 
