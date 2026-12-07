@@ -3,6 +3,7 @@ package tinvest
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -62,18 +64,30 @@ func New(token string, logger *slog.Logger, opts ...Option) *Client {
 	for _, opt := range opts {
 		opt(c)
 	}
+	if rootCAsErr != nil {
+		rootCAsLogged.Do(func() { c.logger.Error("trusted certificates", "error", rootCAsErr) })
+	}
 	return c
 }
 
 // connectTransport — стандартный транспорт Go с connectTimeout на соединение и TLS, общий для всех
 // клиентов (один пул соединений). Общий Timeout клиента (30 с) остаётся для больших ответов.
-var connectTransport = newConnectTransport()
+// Доверяет системным корням и встроенным сертификатам Минцифры (rootCAs); систему не трогает.
+// rootCAsErr — что не удалось при сборке корней, New пишет это в лог один раз.
+var (
+	connectTransport, rootCAsErr = newConnectTransport()
+	rootCAsLogged                sync.Once
+)
 
-func newConnectTransport() *http.Transport {
+func newConnectTransport() (*http.Transport, error) {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.DialContext = (&net.Dialer{Timeout: connectTimeout}).DialContext
 	t.TLSHandshakeTimeout = connectTimeout
-	return t
+	pool, err := rootCAs()
+	if pool != nil {
+		t.TLSClientConfig = &tls.Config{RootCAs: pool}
+	}
+	return t, err
 }
 
 func (c *Client) DoRequest(ctx context.Context, method string, payload any) ([]byte, error) {
@@ -177,7 +191,7 @@ func (c *Client) retryable(ctx context.Context, err error) bool {
 	if ctx.Err() != nil {
 		return false
 	}
-	if errors.Is(err, ErrUnknownMethod) {
+	if errors.Is(err, ErrUnknownMethod) || IsCertificateError(err) {
 		return false
 	}
 	var apiErr *APIError

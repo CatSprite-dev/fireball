@@ -541,7 +541,7 @@ export interface SyncStatus {
     "step": string;
 
     /**
-     * итог последней синхронизации в этом запуске: ok, offline, unauthorized, error; пусто — ещё не было
+     * итог последней синхронизации в этом запуске: ok, offline, certificate, unauthorized, error; пусто — ещё не было
      */
     "result": string;
 

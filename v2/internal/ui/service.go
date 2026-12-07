@@ -135,8 +135,11 @@ func connectError(err error) error {
 	if load.IsUnauthorized(err) {
 		return errors.New("Токен не подошёл")
 	}
+	if load.IsCertificateError(err) {
+		return errors.New("Не удалось проверить сертификат сервера Т-Инвестиций")
+	}
 	if load.IsNetworkError(err) {
-		return errors.New("Нет связи с брокером, проверьте интернет")
+		return errors.New("Не удаётся соединиться с сервером Т-Инвестиций. Если включён VPN, попробуйте его выключить или добавить tbank.ru в исключения")
 	}
 	return fmt.Errorf("Не удалось подключиться к брокеру: %w", err)
 }

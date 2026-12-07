@@ -12,6 +12,7 @@ import UnsupportedScreen from './components/UnsupportedScreen.vue'
 import {PortfolioService} from '../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
 import {dateOf, dateTime, day} from './format'
 import {connected, dataVersion, syncStatus} from './data'
+import {certificateText, offlineText} from './sync'
 
 const tabs = ['Обзор', 'Пропорции', 'Как считается'] as const
 const tab = ref<(typeof tabs)[number]>('Обзор')
@@ -134,7 +135,8 @@ function refresh() {
     <div class="cell control">
       <span class="as-of" :title="syncStatus?.syncedAt ? `Последнее обновление ${dateTime(syncStatus.syncedAt)}` : undefined">
         <span class="date" aria-live="polite">{{ updated }}</span>
-        <span v-if="syncStatus?.result === 'offline'" class="offline muted" title="Брокер недоступен: показаны данные из базы">нет связи</span>
+        <span v-if="syncStatus?.result === 'offline'" class="offline muted" :title="`${offlineText} Показаны данные из базы.`">нет связи</span>
+        <span v-else-if="syncStatus?.result === 'certificate'" class="offline muted" :title="`${certificateText} Показаны данные из базы.`">ошибка сертификата</span>
       </span>
       <button
         type="button"

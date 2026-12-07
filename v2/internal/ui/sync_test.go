@@ -2,6 +2,8 @@ package ui
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -179,6 +181,7 @@ func TestSyncStatusResult(t *testing.T) {
 	unauthorized := &tinvest.APIError{StatusCode: http.StatusUnauthorized, Code: "40003", Message: "Authentication token is missing or invalid"}
 	forbidden := &tinvest.APIError{StatusCode: http.StatusForbidden, Code: "40002", Message: "Insufficient privileges"}
 	offline := fmt.Errorf("sync stopped after accounts, broker unreachable: %w", &url.Error{Op: "Post", URL: "https://broker", Err: errors.New("network is unreachable")})
+	certificate := fmt.Errorf("sync stopped after accounts, broker unreachable: %w", &url.Error{Op: "Post", URL: "https://broker", Err: &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}})
 	synced := time.Date(2026, time.November, 30, 9, 15, 0, 0, time.UTC)
 
 	checks := []struct {
@@ -192,6 +195,7 @@ func TestSyncStatusResult(t *testing.T) {
 		{"401", errors.Join(fmt.Errorf("sync accounts: get accounts: %w", unauthorized), errors.New("sync portfolios: no accounts")), SyncUnauthorized, ""},
 		{"403", fmt.Errorf("sync accounts: %w", forbidden), SyncUnauthorized, ""},
 		{"нет сети", offline, SyncOffline, ""},
+		{"сертификат", certificate, SyncCertificate, ""},
 		{"другое", errors.Join(errors.New("sync accounts: database is locked"), errors.New("sync candles: timeout")), SyncError, "sync accounts: database is locked"},
 	}
 	for _, c := range checks {

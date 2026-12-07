@@ -12,6 +12,7 @@ import (
 const (
 	SyncOK           = "ok"
 	SyncOffline      = "offline"      // нет связи с брокером
+	SyncCertificate  = "certificate"  // сертификат сервера брокера не прошёл проверку
 	SyncUnauthorized = "unauthorized" // брокер не принял токен (401 или 403)
 	SyncError        = "error"        // другая ошибка
 )
@@ -26,7 +27,7 @@ type syncResult struct {
 type SyncStatus struct {
 	Running  bool   `json:"running"`  // обновление идёт
 	Step     string `json:"step"`     // шаг идущего обновления: load.StepAccounts … load.StepRead; пусто — не идёт
-	Result   string `json:"result"`   // итог последней синхронизации в этом запуске: ok, offline, unauthorized, error; пусто — ещё не было
+	Result   string `json:"result"`   // итог последней синхронизации в этом запуске: ok, offline, certificate, unauthorized, error; пусто — ещё не было
 	Error    string `json:"error"`    // для error — кратко, первая строка ошибки
 	SyncedAt string `json:"syncedAt"` // начало последней удачной синхронизации, RFC 3339; пусто — её ещё не было
 	// Unsupported — операции, которые Fireball не умеет считать, по типам. Не пусто — данных у окна нет,
@@ -150,6 +151,8 @@ func classify(err error) syncResult {
 		return syncResult{Result: SyncOK}
 	case load.IsUnauthorized(err):
 		return syncResult{Result: SyncUnauthorized}
+	case load.IsCertificateError(err):
+		return syncResult{Result: SyncCertificate}
 	case load.IsNetworkError(err):
 		return syncResult{Result: SyncOffline}
 	}

@@ -50,7 +50,7 @@ func (l *Loader) Sync(ctx context.Context, step func(name string)) (SyncReport, 
 			step(s.table)
 		}
 		err := s.sync(ctx)
-		if i == 0 && IsNetworkError(err) {
+		if i == 0 && (IsNetworkError(err) || IsCertificateError(err)) {
 			err = fmt.Errorf("sync stopped after %s, broker unreachable (%s): %w", s.table, time.Since(start).Round(time.Millisecond), err)
 			return SyncReport{Failed: []error{err}}, err
 		}
@@ -159,18 +159,21 @@ func (l *Loader) readSyncedAt(ctx context.Context) (time.Time, error) {
 }
 
 // IsNetworkError — запрос не дошёл до брокера: нет соединения, DNS, таймаут. Ответ брокера
-// с HTTP-статусом (tinvest.APIError) — не сетевая ошибка.
+// с HTTP-статусом (tinvest.APIError) и непроверенный сертификат (IsCertificateError) — не сетевая ошибка.
 func IsNetworkError(err error) bool {
 	if err == nil {
 		return false
 	}
 	var apiErr *tinvest.APIError
-	if errors.As(err, &apiErr) {
+	if errors.As(err, &apiErr) || IsCertificateError(err) {
 		return false
 	}
 	var urlErr *url.Error
 	return errors.As(err, &urlErr)
 }
+
+// IsCertificateError — сертификат сервера брокера не прошёл проверку.
+func IsCertificateError(err error) bool { return tinvest.IsCertificateError(err) }
 
 // IsUnauthorized — брокер не принял токен (HTTP 401 или 403).
 func IsUnauthorized(err error) bool {

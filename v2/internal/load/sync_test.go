@@ -2,6 +2,8 @@ package load
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -92,6 +94,19 @@ func TestSyncStopsWithoutNetwork(t *testing.T) {
 	}
 }
 
+// Сертификат не проверен: запрос счетов один, без повторов, остальные шаги не идут.
+func TestSyncStopsOnCertificateError(t *testing.T) {
+	certErr := &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}
+	methods, err := syncWith(t, &fakeTransport{respond: func(*http.Request) (*http.Response, error) { return nil, certErr }})
+
+	if !IsCertificateError(err) || IsNetworkError(err) {
+		t.Fatalf("err = %v, want ошибку сертификата", err)
+	}
+	if len(methods) != 1 || methods[0] != "GetAccounts" {
+		t.Errorf("вызовы %v, want один GetAccounts", methods)
+	}
+}
+
 func TestSyncContinuesAfterBrokerError(t *testing.T) {
 	unauthorized := func(*http.Request) (*http.Response, error) {
 		return &http.Response{
@@ -122,15 +137,16 @@ func TestSyncContinuesAfterBrokerError(t *testing.T) {
 
 func TestBrokerErrors(t *testing.T) {
 	tests := []struct {
-		name                  string
-		err                   error
-		unauthorized, network bool
+		name                               string
+		err                                error
+		unauthorized, network, certificate bool
 	}{
-		{"401", fmt.Errorf("sync: %w", &tinvest.APIError{StatusCode: http.StatusUnauthorized}), true, false},
-		{"403", &tinvest.APIError{StatusCode: http.StatusForbidden}, true, false},
-		{"500", &tinvest.APIError{StatusCode: http.StatusInternalServerError}, false, false},
-		{"нет сети", fmt.Errorf("get accounts: %w", &url.Error{Op: "Post", URL: "https://invest", Err: errors.New("no route")}), false, true},
-		{"nil", nil, false, false},
+		{"401", fmt.Errorf("sync: %w", &tinvest.APIError{StatusCode: http.StatusUnauthorized}), true, false, false},
+		{"403", &tinvest.APIError{StatusCode: http.StatusForbidden}, true, false, false},
+		{"500", &tinvest.APIError{StatusCode: http.StatusInternalServerError}, false, false, false},
+		{"нет сети", fmt.Errorf("get accounts: %w", &url.Error{Op: "Post", URL: "https://invest", Err: errors.New("no route")}), false, true, false},
+		{"сертификат", fmt.Errorf("get accounts: %w", &url.Error{Op: "Post", URL: "https://invest", Err: &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}}), false, false, true},
+		{"nil", nil, false, false, false},
 	}
 	for _, tt := range tests {
 		if got := IsUnauthorized(tt.err); got != tt.unauthorized {
@@ -138,6 +154,9 @@ func TestBrokerErrors(t *testing.T) {
 		}
 		if got := IsNetworkError(tt.err); got != tt.network {
 			t.Errorf("%s: IsNetworkError = %v", tt.name, got)
+		}
+		if got := IsCertificateError(tt.err); got != tt.certificate {
+			t.Errorf("%s: IsCertificateError = %v", tt.name, got)
 		}
 	}
 }

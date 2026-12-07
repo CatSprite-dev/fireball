@@ -2,6 +2,8 @@ package ui
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -121,6 +123,7 @@ func TestSetToken(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	unauthorized := &tinvest.APIError{StatusCode: http.StatusUnauthorized, Code: "40003", Message: "Authentication token is missing or invalid"}
 	offline := fmt.Errorf("get accounts: %w", &url.Error{Op: "Post", URL: "https://broker", Err: errors.New("network is unreachable")})
+	certificate := fmt.Errorf("get accounts: %w", &url.Error{Op: "Post", URL: "https://broker", Err: &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}})
 
 	checks := []struct {
 		name string
@@ -128,7 +131,8 @@ func TestSetToken(t *testing.T) {
 		want string
 	}{
 		{"токен не подошёл", fmt.Errorf("check token: %w", unauthorized), "Токен не подошёл"},
-		{"нет сети", offline, "Нет связи с брокером, проверьте интернет"},
+		{"нет сети", offline, "Не удаётся соединиться с сервером Т-Инвестиций. Если включён VPN, попробуйте его выключить или добавить tbank.ru в исключения"},
+		{"сертификат", certificate, "Не удалось проверить сертификат сервера Т-Инвестиций"},
 	}
 	for _, c := range checks {
 		src := &fakeSource{connectErr: c.err, accounts: []string{"a"}}
