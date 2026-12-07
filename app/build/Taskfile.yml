@@ -188,15 +188,15 @@ tasks:
     cmds:
       - wails3 generate bindings -f '{{.BUILD_FLAGS}}' -clean=true{{if eq .OBFUSCATED "true"}} -obfuscated{{end}} -ts -i
 
-  # Иконки не генерируются: готовые файлы из v2/design/icon (мелкие размеры там нарисованы отдельно).
+  # Иконки не генерируются: готовые файлы из design/icon (мелкие размеры там нарисованы отдельно).
   # Задача только проверяет, что они на месте.
   generate:icons:
-    summary: Checks that the prebuilt icons from v2/design/icon are in place
+    summary: Checks that the prebuilt icons from design/icon are in place
     run: once
     dir: build
     preconditions:
       - sh: test -f appicon.png && test -f darwin/icons.icns && test -f windows/icon.ico
-        msg: "Icons missing: copy appicon.png, fireball.icns and fireball.ico from v2/design/icon (see v2/CLAUDE.md)"
+        msg: "Icons missing: copy appicon.png, fireball.icns and fireball.ico from design/icon"
 
   dev:frontend:
     summary: Runs the frontend in development mode

@@ -9,8 +9,8 @@ on:
   workflow_dispatch:
 
 env:
-  # Папка проекта. Когда v2 станет корнем main, меняется только эта строка (на ".").
-  PROJECT: v2
+  # Папка проекта: корень репозитория.
+  PROJECT: "."
 
 permissions:
   contents: read

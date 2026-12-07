@@ -1,52 +1,84 @@
-# fireball - the investment monitoring app
-## About
-Fireball is an investment app for investors that allows them to plan and track their investments, control dividends, and help them make investment decisions. Works with **T-Invest-Api**.
-## Tech stack
-- **Backend:** Go
-- **Frontend:** Vue 3, TypeScript, Vite
-- **Storage:** Redis, PostgreSQL
-- **Infrastructure:** Docker, Caddy
-- **External API:** T-Invest API (Tinkoff)
-## Installation guide
-To try app locally clone repo to your machine. App was developed on Ubuntu and MacOS, so Windows is not supported for dev environment. Make sure you you have [go](https://go.dev/doc/install) and [node](https://nodejs.org/en/download) installed on your machine. Setup scripts are written in makefile, so if you for some reason don't have **make** utility, get it installed too
-Also, we use image of [Redis](https://hub.docker.com/layers/library/redis/7.0-alpine) and [Postgres](https://hub.docker.com/layers/library/postgres/16-alpine), so [docker](https://docs.docker.com/get-docker/) is necessary for correct work
-For db migrations the [goose](https://github.com/pressly/goose) is used
+# Fireball Outcome
 
-* After cloning repo, create the **.env** file in the root of the repo. Contents example:
-```
-T_INVEST_URL="https://invest-public-api.tbank.ru"
-REDIS_URL="redis://localhost:6379"
-REDIS_TTL="24"
-PORTFOLIO_CACHE_TTL="3"
-CHART_DATA_CACHE_TTL="30"
-SESSION_SECRET="your-32-byte-hex-secret-here"
-DB_URL="postgres://fireball:fireball@localhost:5432/fireball?sslmode=disable"
-PORT="8080"
-READ_TIMEOUT="10"
-WRITE_TIMEOUT="10"
-IDLE_TIMEOUT="30"
-```
-* Don't forget to paste correct redis-url and generate and paste 32 bytes secret. You can use `openssl rand -hex 32`
-* Default configuration for Postgres is already provided, use your own if you want
+Честный учёт инвестиций для клиентов Т-Инвестиций. Программа показывает, сколько вы на самом деле заработали:
 
-* Download dependencies using command `make setup-environment` from the root of the repo
-* Enter `make start-deps` for starting required docker containers
-* `make migrate` to setup required tables in Postgres
-* Type and enter `make build-frontend` to build required assets for frontend
-    * For deploying web resources **Vite** is used. It runs on 20s version of Node
-* Run `make run-server` to wind up the backend. App will be served on `http://localhost:8080/`
-* If you need a development media for real-time edit of frontend code, use `make dev`. Vite will serve app on `http://localhost:3000/`. Don't forget run the server in the previous step, if you want not only frontend page, but fully functional app
-* Enter `make stop-deps` for stopping containers
+- прибыль по каждой бумаге и по портфелю за любой период;
+- доходность портфеля и сравнение с индексом Мосбиржи;
+- ребалансировку «Пропорции»: что докупить, чтобы вернуться к нужным долям.
 
-## Architecture
-Caddy acts as a reverse proxy, serving static frontend files and forwarding `/api/*` requests to the Go backend.
+Бесплатно, без подписок, с открытым кодом. Данные хранятся только на вашем компьютере: программа скачивает их у брокера и больше никуда не отправляет.
 
-The backend handles authentication via Redis-backed encrypted sessions. Portfolio and chart data are cached in Redis to minimize calls to the Tinkoff API. Historical candle data is stored persistently in PostgreSQL, with delta fetching to keep it up to date without redundant API calls.
+Fireball Outcome не связан с Т-Банком. Это неофициальная программа.
 
-**Request flow:**
-Browser → Caddy → Go backend → Redis (session auth) → Redis cache or PostgreSQL → Tinkoff API (on cache miss)
+## Установка на macOS
 
-## Feedback
-Contact us, authors, for possible suggestions or complaints: 
-* [CatSprite](https://github.com/CatSprite-dev)
-* [ar3ty](https://github.com/ar3ty)
+1. Скачайте файл `.dmg` со страницы [Releases](https://github.com/CatSprite-dev/fireball/releases).
+2. Откройте его и перетащите Fireball Outcome в папку «Программы».
+
+**Первый запуск.** Приложение не подписано сертификатом Apple, поэтому macOS его сразу не откроет.
+
+1. Откройте приложение один раз. macOS покажет предупреждение, закройте его.
+2. Откройте «Системные настройки» → «Конфиденциальность и безопасность».
+3. Прокрутите вниз и нажмите «Всё равно открыть».
+
+Дальше программа открывается как обычно.
+
+## Установка на Windows
+
+1. Скачайте установщик `.exe` со страницы [Releases](https://github.com/CatSprite-dev/fireball/releases).
+2. Запустите его. Windows покажет синее окно SmartScreen: нажмите «Подробнее», потом «Выполнить в любом случае».
+
+## Токен
+
+При первом запуске программа попросит токен T-Invest API. По нему она читает данные брокера.
+
+Как получить токен:
+
+1. Откройте сайт Т-Инвестиций и войдите в аккаунт.
+2. Перейдите в «Настройки» и промотайте в самый низ, до блока «Токены T-Bank Invest API». Нажмите «Создать токен».
+3. В разделе «Токен T-Invest» выберите:
+   - «Все счета», чтобы Fireball видел весь портфель;
+   - «Только просмотр».
+
+   Нажмите «Выпустить токен». Токен для песочницы не подойдёт.
+4. Скопируйте токен и вставьте его в окно программы.
+
+Выбирайте только «Только просмотр»: с таким токеном нельзя покупать, продавать и выводить деньги. Токен хранится в защищённом хранилище паролей системы на этом компьютере и отправляется только в Т-Инвестиции.
+
+## Если включён VPN
+
+Через VPN программа может не достучаться до брокера. Добавьте Т-Банк в исключения VPN.
+
+- **Клиенты на xray** (Happ, v2rayN и подобные): «Маршрутизация» → Direct, добавьте `domain:tbank.ru` и `domain:tinkoff.ru` (или сразу `geosite:category-ru` и `geoip:ru`).
+- **Другие VPN:** ищите в настройках «раздельное туннелирование» или «исключения» и добавьте туда `tbank.ru` и `tinkoff.ru`.
+
+## Где лежат данные и лог
+
+| | Папка |
+|---|---|
+| macOS | `~/Library/Application Support/Fireball Outcome` |
+| Windows | `%AppData%\Fireball Outcome` |
+
+В папке лежит база `fireball.db` с данными брокера и папка `logs` с файлом `fireball.log`.
+
+**Как прислать лог.** Если что-то не работает, откройте «Настройки» → «Открыть папку с логом» и пришлите файл `fireball.log` разработчику. Токена в логе нет.
+
+## Удаление
+
+Пока вручную:
+
+1. Удалите приложение: на macOS из папки «Программы», на Windows через «Параметры» → «Приложения».
+2. Удалите папку данных (пути выше).
+3. Удалите токен: запись `fireball` в «Связке ключей» на macOS или в «Диспетчере учётных данных» (учётные данные Windows) на Windows.
+
+## Что пока не поддерживается
+
+- Переводы бумаг между брокерами и между счетами.
+- Счета ЦФА.
+- Linux.
+
+Если на счёте есть переводы бумаг или операции ЦФА, программа не покажет цифры, а покажет ошибку со списком этих операций.
+
+## Лицензия
+
+Код открыт под лицензией [GNU AGPL v3](../LICENSE). Коротко: программой можно пользоваться бесплатно, изучать и менять её код. Если вы распространяете изменённую версию или запускаете её как сервис для других, её код тоже должен быть открыт под той же лицензией.
