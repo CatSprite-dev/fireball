@@ -1,0 +1,179 @@
+# Сборка Fireball Outcome для macOS (.dmg) и Windows (установщик NSIS).
+# По тегу v* файлы кладутся в черновик релиза этого тега, при ручном запуске остаются артефактами запуска.
+# Приложение не подписано: сознательно, для пробы.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+env:
+  # Папка проекта. Когда v2 станет корнем main, меняется только эта строка (на ".").
+  PROJECT: v2
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ env.PROJECT }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: ${{ env.PROJECT }}/go.mod
+          cache-dependency-path: ${{ env.PROJECT }}/go.sum
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ${{ env.PROJECT }}/app/frontend/package-lock.json
+
+      - name: Version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then version="${GITHUB_REF_NAME#v}"; else version="0.0.0-dev"; fi
+          numeric="${version%%-*}"
+          [[ "$numeric" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad version: $version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "numeric=$numeric" >> "$GITHUB_OUTPUT"
+
+      - name: Vet and test
+        run: |
+          go vet ./...
+          go test ./...
+
+      # wails3 той же версии, что wails в go.mod. Задачи Taskfile запускает встроенный в wails3 Task.
+      - name: Install wails3
+        run: go install "github.com/wailsapp/wails/v3/cmd/wails3@$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
+
+      - name: Install frontend dependencies
+        working-directory: ${{ env.PROJECT }}/app/frontend
+        run: npm ci
+
+      # Строка версии целиком там, где допустим текст; только числа там, где их требует формат.
+      - name: Set app version
+        working-directory: ${{ env.PROJECT }}/app/build/darwin
+        run: |
+          plutil -replace CFBundleShortVersionString -string "${{ steps.version.outputs.version }}" Info.plist
+          plutil -replace CFBundleVersion -string "${{ steps.version.outputs.numeric }}" Info.plist
+
+      # Universal (arm64 + Intel): .app из package:universal, потом .dmg из него.
+      - name: Build .dmg
+        working-directory: ${{ env.PROJECT }}/app
+        run: |
+          wails3 task darwin:package:universal
+          wails3 task darwin:create:dmg
+          lipo -info bin/fireball.app/Contents/MacOS/fireball
+          mv bin/fireball.dmg "bin/Fireball-Outcome-${{ steps.version.outputs.version }}-macos-universal.dmg"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: ${{ env.PROJECT }}/app/bin/Fireball-Outcome-*.dmg
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ env.PROJECT }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: ${{ env.PROJECT }}/go.mod
+          cache-dependency-path: ${{ env.PROJECT }}/go.sum
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ${{ env.PROJECT }}/app/frontend/package-lock.json
+
+      - name: Version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then version="${GITHUB_REF_NAME#v}"; else version="0.0.0-dev"; fi
+          numeric="${version%%-*}"
+          [[ "$numeric" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad version: $version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "numeric=$numeric" >> "$GITHUB_OUTPUT"
+
+      - name: Vet and test
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Install NSIS
+        run: |
+          if ! command -v makensis >/dev/null; then choco install nsis -y --no-progress; fi
+          echo "C:/Program Files (x86)/NSIS" >> "$GITHUB_PATH"
+
+      - name: Install wails3
+        run: go install "github.com/wailsapp/wails/v3/cmd/wails3@$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
+
+      - name: Install frontend dependencies
+        working-directory: ${{ env.PROJECT }}/app/frontend
+        run: npm ci
+
+      # Версия файла и установщика у Windows только из чисел (2.0.0), строка ProductVersion целиком.
+      # grep проверяет, что замена прошла: если шаблон Wails поменялся, сборка остановится.
+      - name: Set app version
+        working-directory: ${{ env.PROJECT }}/app/build/windows
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          numeric="${{ steps.version.outputs.numeric }}"
+          sed -i -e "s/\"file_version\": \"0.1.0\"/\"file_version\": \"$numeric\"/" \
+                 -e "s/\"ProductVersion\": \"0.1.0\"/\"ProductVersion\": \"$version\"/" info.json
+          sed -i "s/!define INFO_PRODUCTVERSION \"0.1.0\"/!define INFO_PRODUCTVERSION \"$numeric\"/" nsis/wails_tools.nsh
+          grep -q "\"file_version\": \"$numeric\"" info.json
+          grep -q "\"ProductVersion\": \"$version\"" info.json
+          grep -q "!define INFO_PRODUCTVERSION \"$numeric\"" nsis/wails_tools.nsh
+
+      - name: Build installer
+        working-directory: ${{ env.PROJECT }}/app
+        run: |
+          wails3 task windows:package ARCH=amd64
+          mv bin/fireball-amd64-installer.exe "bin/Fireball-Outcome-${{ steps.version.outputs.version }}-windows-amd64-setup.exe"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: ${{ env.PROJECT }}/app/bin/Fireball-Outcome-*.exe
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          path: dist
+          merge-multiple: true
+
+      # Черновик: опубликовать вручную после проверки. Повторный запуск по тому же тегу заменяет файлы.
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          prerelease=()
+          if [[ "$TAG" == *-* ]]; then prerelease=(--prerelease); fi
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --draft "${prerelease[@]}" --title "Fireball Outcome ${TAG#v}" --verify-tag --notes "Приложение не подписано."
+          fi
+          gh release upload "$TAG" dist/* --clobber
