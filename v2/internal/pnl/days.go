@@ -23,6 +23,12 @@ type Daily struct {
 	Short bool
 }
 
+// Moved — было ли у позиции в периоде движение денег: сделка, выплата, налог или комиссия по ней,
+// вариационная маржа или экспирация (всё, что попадает в Bought и Returned).
+func (d Daily) Moved() bool {
+	return len(d.Bought) > 0 || len(d.Returned) > 0
+}
+
 // Days — ряды позиций счетов accountIDs за период с from по today по ключам позиций (рубли не позиция).
 // Деньги — те же события, что ByInstrument кладёт в прибыль позиции. Нет цены у позиции — ошибка.
 func Days(in Input, accountIDs []string, from, today time.Time) (map[string]Daily, error) {

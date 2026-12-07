@@ -11,7 +11,7 @@ import {dataVersion, errorText} from '../../data'
 const props = defineProps<{accountIDs: string[] | null; period: string}>()
 
 type ColumnKey = 'ticker' | 'quantity' | 'value' | 'invested' | 'paper' | 'realized' | 'income' | 'profit' | 'roi' | 'twr' | 'share'
-type TotalKey = 'value' | 'paper' | 'realized' | 'income' | 'profit' | 'roi' | 'twr'
+type TotalKey = 'value' | 'invested' | 'paper' | 'realized' | 'income' | 'profit' | 'roi' | 'twr'
 // Как показывать число в строке бумаги: count — количество, money — рубли, signed — рубли со знаком
 // и цветом, percent — проценты со знаком и цветом, share — доля с полоской.
 type Format = 'count' | 'money' | 'signed' | 'percent' | 'share'
@@ -34,12 +34,12 @@ const columns: Column[] = [
   {key: 'ticker', title: 'Бумага', tip: 'Тикер и название'},
   {key: 'quantity', title: 'Кол-во', tip: 'Количество на сегодня', format: 'count', muted: 'always'},
   {key: 'value', title: 'Стоимость, ₽', tip: 'Рыночная стоимость сегодня', format: 'money', on: true, total: true, strong: true},
-  {key: 'invested', title: 'Вложено, ₽', tip: 'Стоимость остатка по средней цене', format: 'money', muted: 'always'},
+  {key: 'invested', title: 'Вложено, ₽', tip: 'Стоимость остатка по средней цене', format: 'money', total: true, muted: 'always'},
   {key: 'paper', title: 'Бумажная, ₽', tip: 'Бумажная: изменение за период по тому, что держите сейчас', format: 'signed', total: true},
   {key: 'realized', title: 'Зафиксировано, ₽', tip: 'Зафиксировано: продажи, погашения, комиссии и вариационная маржа, то, что уже не зависит от цены', format: 'signed', total: true},
-  {key: 'income', title: 'Выплаты, ₽', tip: 'Дивиденды и купоны за период за вычетом налогов на них', format: 'money', total: true, muted: 'zero'},
+  {key: 'income', title: 'Выплаты, ₽', tip: 'Дивиденды и купоны за период за вычетом налогов на них', format: 'money', on: true, total: true, muted: 'zero'},
   {key: 'profit', title: 'Прибыль, ₽', tip: 'Бумажная + зафиксировано + выплаты за период', format: 'signed', on: true, total: true, strong: true},
-  {key: 'roi', title: 'ROI', tip: 'Прибыль за период / (стоимость на начало периода + покупки за период)', format: 'percent', on: true, total: true},
+  {key: 'roi', title: 'ROI', tip: 'Прибыль за период / (стоимость на начало периода + покупки за период)', format: 'percent', total: true},
   {key: 'twr', title: 'TWR', tip: 'Как росла бумага, пока была у вас, без учёта того, когда вы докупали и продавали', format: 'percent', total: true},
   {key: 'share', title: 'Доля', tip: 'Доля в стоимости выбранных счетов', format: 'share'},
 ]
@@ -47,7 +47,8 @@ const optional = columns.filter(c => c.key !== 'ticker')
 
 // Выбор колонок запоминается в localStorage: список включённых ключей. Не прочиталось или не то
 // внутри — набор по умолчанию; незнакомые ключи пропускаются, колонки не из списка выключены.
-const columnsStorage = 'positions.columns.v1'
+// v2: набор по умолчанию сменился (Стоимость, Выплаты, Прибыль), прежний выбор не переносится.
+const columnsStorage = 'positions.columns.v2'
 function defaultColumns(): ColumnKey[] {
   return optional.filter(c => c.on).map(c => c.key)
 }
@@ -151,14 +152,18 @@ function compare(a: Position, b: Position): number {
   return sortDesc.value ? -result : result
 }
 
+// Закрытые позиции видны только с галочкой и только с движением в периоде (moved из Go):
+// закрытая давно и без сделок, выплат, налогов и комиссий за период не показывается никогда.
 const visible = computed(() =>
-  (table.value?.positions ?? []).filter(p => showClosed.value || !p.closed).sort(compare),
+  (table.value?.positions ?? []).filter(p => !p.closed || (showClosed.value && p.moved)).sort(compare),
 )
+// Сколько закрытых с движением скрыто, когда галочка выключена: строка «Закрытые позиции» в «На уровне счёта».
+const hiddenClosed = computed(() => (table.value?.positions ?? []).filter(p => p.closed && p.moved).length)
 
 // Итоги групп и всей таблицы считает Go: окно деньги не складывает.
 // Итог группы — по всем её позициям, вместе с закрытыми, даже когда они скрыты.
 type Totals = Record<TotalKey, string>
-const noTotals: Totals = {value: '', paper: '', realized: '', income: '', profit: '', roi: '', twr: ''}
+const noTotals: Totals = {value: '', invested: '', paper: '', realized: '', income: '', profit: '', roi: '', twr: ''}
 const grouped = computed(() => {
   if (noGroups.value) return [{kind: 'all', title: '', rows: visible.value, totals: noTotals}]
   return groups
@@ -173,7 +178,7 @@ const tableTotals = computed<Totals>(() => {
   const t = table.value
   if (!t) return noTotals
   return {
-    value: t.totalValue, paper: t.totalPaper, realized: t.totalRealized, income: t.totalIncome, profit: t.totalProfit,
+    value: t.totalValue, invested: t.totalInvested, paper: t.totalPaper, realized: t.totalRealized, income: t.totalIncome, profit: t.totalProfit,
     roi: t.totalRoi, twr: t.totalTwr,
   }
 })
@@ -238,6 +243,15 @@ function spans(filled: ColumnKey[]): Span[] {
 const unexplainedHelp =
   'Брокер не отдаёт через API некоторые операции (например, налог при закрытии ИИС). ' +
   'Разница в деньгах на счёте вычитается, чтобы цифры сходились с брокером'
+
+// «1 бумага», «3 бумаги», «73 бумаги», «11 бумаг».
+function papers(n: number): string {
+  const tens = n % 100, ones = n % 10
+  if (tens >= 11 && tens <= 14) return `${n} бумаг`
+  if (ones === 1) return `${n} бумага`
+  if (ones >= 2 && ones <= 4) return `${n} бумаги`
+  return `${n} бумаг`
+}
 
 const quantity = new Intl.NumberFormat('ru-RU', {maximumFractionDigits: 6})
 function count(s: string): string {
@@ -357,6 +371,14 @@ function shareWidth(s: string): string {
               <td v-else class="num muted">{{ signedRub(table.other) }}</td>
             </template>
           </tr>
+          <!-- Закрытые позиции скрыты, но их прибыль уже в итогах групп и таблицы: говорим, сколько. -->
+          <tr v-if="!showClosed && hiddenClosed > 0" class="dashed">
+            <template v-for="s in spans(['profit'])" :key="s.key">
+              <td v-if="s.key === 'ticker'" :colspan="s.colspan">Закрытые позиции <span class="muted">· {{ papers(hiddenClosed) }}, скрыты</span></td>
+              <td v-else-if="s.empty" :colspan="s.colspan"></td>
+              <td v-else class="num muted">{{ signedRub(table.closedProfit || '0') }}</td>
+            </template>
+          </tr>
           <tr class="dashed">
             <template v-for="s in spans(['value', 'profit'])" :key="s.key">
               <td v-if="s.key === 'ticker'" :colspan="s.colspan">
@@ -377,10 +399,6 @@ function shareWidth(s: string): string {
               <td v-else-if="c.total" class="num" :class="totalClass(c, tableTotals)">{{ totalText(c, tableTotals) }}</td>
               <td v-else></td>
             </template>
-          </tr>
-          <!-- Закрытые позиции скрыты, но их прибыль уже в итогах групп и таблицы: говорим, сколько. -->
-          <tr v-if="!showClosed && table.closedProfit" class="footnote">
-            <td :colspan="shown.length">В итог входит {{ signedRub(table.closedProfit) }} ₽ по закрытым позициям. Включите «Закрытые позиции», чтобы увидеть их.</td>
           </tr>
         </tfoot>
       </table>
@@ -594,14 +612,5 @@ tfoot th, tfoot td {
   font-family: var(--cond);
   font-size: 16px;
   font-weight: 700;
-}
-/* Строка про закрытые позиции — сразу под «Итого», мелко. */
-tfoot .footnote td {
-  padding-top: 0;
-  font-family: var(--sans);
-  font-size: 13px;
-  font-weight: 400;
-  color: var(--muted);
-  white-space: normal;
 }
 </style>

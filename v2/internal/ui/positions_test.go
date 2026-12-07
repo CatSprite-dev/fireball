@@ -85,9 +85,10 @@ func TestPositionTable(t *testing.T) {
 	// ROI = 285 / (1200 + 1300) = 11.40%. TWR по дням: 3 марта 2400 / (1200 + 1300) = 0.96, 5 марта
 	// продано на 650: (1800 + 650) / 2400, 6 марта выплаты 35: (1800 + 35) / 1800, 10 марта цена 140:
 	// 2100 / 1800; 0.96 × 1.0208 × 1.0194 × 1.1667 − 1 = 16.56%.
+	// движение в периоде (новое поле): покупка, продажа, дивиденд и налог в марте.
 	want := Position{
 		Key: "a", Ticker: "AAA", Name: "Акция А", Logo: "/logos/RU0009024277.png", Color: "#e31d24", Kind: "share",
-		Quantity: "15", Closed: false, Value: "2100.00", Share: "12.02",
+		Quantity: "15", Closed: false, Moved: true, Value: "2100.00", Share: "12.02",
 		Invested: "1800.00", Paper: "100.00", Realized: "150.00", Income: "35.00", Profit: "285.00",
 		ROI: "11.40", TWR: "16.56",
 	}
@@ -283,6 +284,95 @@ func TestPositionTableClosedProfit(t *testing.T) {
 	}
 }
 
+// Признак движения в периоде (для «Закрытых позиций») и «Вложено» группы и таблицы.
+func TestPositionTableMovedAndInvested(t *testing.T) {
+	msk := time.FixedZone("MSK", 3*60*60)
+	date := func(m time.Month, d int) time.Time { return time.Date(2026, m, d, 0, 0, 0, 0, time.UTC) }
+	at := func(kind ledger.OperationKind, asset, amount, qty string, day time.Time) ledger.Event {
+		e := ledger.Event{
+			AccountID:     "acc",
+			Date:          time.Date(day.Year(), day.Month(), day.Day(), 12, 0, 0, 0, msk),
+			OperationKind: kind,
+			Amount:        money.Money{Amount: decimal.RequireFromString(amount), Currency: "RUB"},
+			BaseAmount:    money.Money{Amount: decimal.RequireFromString(amount), Currency: "RUB"},
+		}
+		if asset != "" {
+			e.AssetUID, e.InstrumentUID, e.InstrumentKind = asset, asset+"-uid", ledger.InstrumentShare
+		}
+		if qty != "" {
+			e.Quantity = decimal.RequireFromString(qty)
+		}
+		return e
+	}
+	jan, from, today := date(time.January, 10), date(time.March, 1), date(time.March, 10)
+
+	p := &load.Portfolio{Events: []ledger.Event{
+		at(ledger.KindDeposit, "", "10000", "", jan),
+		// «a» держим с января, в периоде ничего: открыта, без движения. Куплена за 100,555.
+		at(ledger.KindBuy, "a", "-100.555", "1", jan),
+		// «b» продана в феврале, до периода: закрыта, без движения.
+		at(ledger.KindBuy, "b", "-100", "1", jan),
+		at(ledger.KindSell, "b", "110", "1", date(time.February, 20)),
+		// «c» продана в периоде: закрыта, с движением, зафиксировано 120 − 100 = 20.
+		at(ledger.KindBuy, "c", "-100", "1", jan),
+		at(ledger.KindSell, "c", "120", "1", date(time.March, 4)),
+		// «d» продана в феврале, а дивиденд пришёл в периоде: закрыта, с движением, выплаты 10.
+		at(ledger.KindBuy, "d", "-100", "1", jan),
+		at(ledger.KindSell, "d", "110", "1", date(time.February, 20)),
+		at(ledger.KindDividend, "d", "10", "", date(time.March, 5)),
+		// «e» куплена в периоде за 200,335: открыта, с движением.
+		at(ledger.KindBuy, "e", "-200.335", "1", date(time.March, 3)),
+	}}
+	price := func(v string) series.Series {
+		return series.Series{{Date: jan, Value: decimal.RequireFromString(v)}}
+	}
+	m := &load.Market{Prices: map[string]series.Series{"a": price("100"), "b": price("100"), "c": price("100"), "d": price("100"), "e": price("200")}}
+
+	got, err := positionTable(data(p, m, nil, today), "RUB", from, []string{"acc"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := make(map[string]Position)
+	for _, r := range got.Positions {
+		rows[r.Key] = r
+	}
+	checks := []struct {
+		key           string
+		closed, moved bool
+	}{
+		{"a", false, false},
+		{"b", true, false},
+		{"c", true, true},
+		{"d", true, true},
+		{"e", false, true},
+	}
+	for _, c := range checks {
+		if r := rows[c.key]; r.Closed != c.closed || r.Moved != c.moved {
+			t.Errorf("%s: closed %v, moved %v; want %v, %v", c.key, r.Closed, r.Moved, c.closed, c.moved)
+		}
+	}
+	// прибыль закрытых с движением: «c» 20 + «d» 10.
+	if got.ClosedProfit != "30.00" {
+		t.Errorf("closed profit = %q, want 30.00", got.ClosedProfit)
+	}
+
+	// «Вложено» акций — сумма строк, каждая округлена: 100,56 + 200,34 = 300,90 (без округления строк
+	// было бы 300,89 — на копейку меньше суммы, которую видно). У закрытых остатка нет, вложено 0.
+	var shares GroupTotal
+	for _, g := range got.Groups {
+		if g.Kind == "share" {
+			shares = g
+		}
+	}
+	if rows["a"].Invested != "100.56" || rows["e"].Invested != "200.34" || shares.Invested != "300.90" {
+		t.Errorf("вложено: a %s, e %s, акции %s; want 100.56, 200.34, 300.90", rows["a"].Invested, rows["e"].Invested, shares.Invested)
+	}
+	// всего: акции 300,90 + рубли 10000 − 100,555 − 300 + 220 + 120 + 10 − 200,335 = 9749,11 → 10050,01.
+	if rows["RUB"].Invested != "9749.11" || got.TotalInvested != "10050.01" {
+		t.Errorf("вложено: рубли %s, всего %s; want 9749.11, 10050.01", rows["RUB"].Invested, got.TotalInvested)
+	}
+}
+
 func TestUnexplainedInCardsAndTable(t *testing.T) {
 	msk := time.FixedZone("MSK", 3*60*60)
 	date := func(m time.Month, d int) time.Time { return time.Date(2026, m, d, 0, 0, 0, 0, time.UTC) }
@@ -347,13 +437,13 @@ func TestUnexplainedInCardsAndTable(t *testing.T) {
 
 		// группы: акции — 1400 и прибыль 400 (вся бумажная), валюта — рубли 10000 без прибыли.
 		// проценты (новые поля): у акций куплено на 1000, стало 1400, других денег не было — ROI и TWR 40%;
-		// у валюты процентов нет.
+		// у валюты процентов нет. «Вложено» (новое поле): акции куплены за 1000, у рублей — сами рубли.
 		groups := make(map[string]GroupTotal)
 		for _, g := range table.Groups {
 			groups[g.Kind] = g
 		}
-		if groups["share"] != (GroupTotal{Kind: "share", Value: "1400.00", Paper: "400.00", Realized: "0.00", Income: "0.00", Profit: "400.00", ROI: "40.00", TWR: "40.00"}) ||
-			groups["currency"] != (GroupTotal{Kind: "currency", Value: "10000.00", Paper: "0.00", Realized: "0.00", Income: "0.00", Profit: "0.00"}) {
+		if groups["share"] != (GroupTotal{Kind: "share", Value: "1400.00", Invested: "1000.00", Paper: "400.00", Realized: "0.00", Income: "0.00", Profit: "400.00", ROI: "40.00", TWR: "40.00"}) ||
+			groups["currency"] != (GroupTotal{Kind: "currency", Value: "10000.00", Invested: "10000.00", Paper: "0.00", Realized: "0.00", Income: "0.00", Profit: "0.00"}) {
 			t.Errorf("groups = %+v", table.Groups)
 		}
 	})

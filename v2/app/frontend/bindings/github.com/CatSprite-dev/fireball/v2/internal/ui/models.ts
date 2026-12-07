@@ -106,6 +106,11 @@ export interface Found {
 export interface GroupTotal {
     "kind": string;
     "value": string;
+
+    /**
+     * сумма «Вложено» строк группы, каждая округлена до копеек: равна сумме видимых
+     */
+    "invested": string;
     "paper": string;
     "realized": string;
     "income": string;
@@ -300,6 +305,11 @@ export interface Position {
     "closed": boolean;
 
     /**
+     * в периоде было движение: сделка, выплата, налог или комиссия по бумаге (pnl.Daily.Moved)
+     */
+    "moved": boolean;
+
+    /**
      * стоимость сегодня
      */
     "value": string;
@@ -384,7 +394,8 @@ export interface PositionTable {
     "unexplainedProfit": string;
 
     /**
-     * ClosedProfit — прибыль за период по закрытым позициям, она входит в итоги групп и таблицы; пусто, если 0.
+     * ClosedProfit — прибыль за период по закрытым позициям с движением в периоде (Moved), она входит
+     * в итоги групп и таблицы; пусто, если 0. У закрытой без движения прибыли за период нет.
      */
     "closedProfit": string;
 
@@ -392,6 +403,11 @@ export interface PositionTable {
      * стоимость всех строк с расхождением; совпадает с карточкой «Стоимость»
      */
     "totalValue": string;
+
+    /**
+     * сумма «Вложено» всех строк, каждая округлена до копеек
+     */
+    "totalInvested": string;
 
     /**
      * Итоги частей прибыли по всем строкам; совпадают с частями в карточке «Прибыль».

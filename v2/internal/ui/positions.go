@@ -21,6 +21,7 @@ type Position struct {
 	Kind     string `json:"kind"`     // группа: etf, bond, share, futures, option, currency, other
 	Quantity string `json:"quantity"` // количество на сегодня
 	Closed   bool   `json:"closed"`   // количество 0
+	Moved    bool   `json:"moved"`    // в периоде было движение: сделка, выплата, налог или комиссия по бумаге (pnl.Daily.Moved)
 	Value    string `json:"value"`    // стоимость сегодня
 	Share    string `json:"share"`    // доля от стоимости всех выбранных счетов, %
 	Invested string `json:"invested"` // стоимость остатка на сегодня (по средней цене)
@@ -44,9 +45,11 @@ type PositionTable struct {
 	Unexplained  string       `json:"unexplained"`  // рубли у брокера минус наши — в стоимости, в любом периоде
 	// UnexplainedProfit — то же расхождение в прибыли: только за всё время, иначе пусто.
 	UnexplainedProfit string `json:"unexplainedProfit"`
-	// ClosedProfit — прибыль за период по закрытым позициям, она входит в итоги групп и таблицы; пусто, если 0.
-	ClosedProfit string `json:"closedProfit"`
-	TotalValue   string `json:"totalValue"` // стоимость всех строк с расхождением; совпадает с карточкой «Стоимость»
+	// ClosedProfit — прибыль за период по закрытым позициям с движением в периоде (Moved), она входит
+	// в итоги групп и таблицы; пусто, если 0. У закрытой без движения прибыли за период нет.
+	ClosedProfit  string `json:"closedProfit"`
+	TotalValue    string `json:"totalValue"`    // стоимость всех строк с расхождением; совпадает с карточкой «Стоимость»
+	TotalInvested string `json:"totalInvested"` // сумма «Вложено» всех строк, каждая округлена до копеек
 	// Итоги частей прибыли по всем строкам; совпадают с частями в карточке «Прибыль».
 	TotalPaper    string `json:"totalPaper"`
 	TotalRealized string `json:"totalRealized"`
@@ -61,6 +64,7 @@ type PositionTable struct {
 type GroupTotal struct {
 	Kind     string `json:"kind"`
 	Value    string `json:"value"`
+	Invested string `json:"invested"` // сумма «Вложено» строк группы, каждая округлена до копеек: равна сумме видимых
 	Paper    string `json:"paper"`
 	Realized string `json:"realized"`
 	Income   string `json:"income"`
@@ -120,8 +124,12 @@ func positionTable(d *load.Data, base string, from time.Time, accountIDs []strin
 	groupAll := make(map[string]pnl.Daily)
 	groupLong := make(map[string]pnl.Daily)
 	closedProfit := decimal.Zero
+	// «Вложено» групп и таблицы — из округлённых строк, как sumRounded.
+	invested := make(map[string]decimal.Decimal)
+	totalInvested := decimal.Zero
 	for _, pos := range p.Positions {
-		if pos.Quantity.IsZero() {
+		moved := days[pos.Key].Moved()
+		if pos.Quantity.IsZero() && moved {
 			closedProfit = closedProfit.Add(pos.Profit())
 		}
 		row := Position{
@@ -130,6 +138,7 @@ func positionTable(d *load.Data, base string, from time.Time, accountIDs []strin
 			Kind:     string(pos.Kind),
 			Quantity: pos.Quantity.String(),
 			Closed:   pos.Quantity.IsZero(),
+			Moved:    moved,
 			Value:    pos.Value.StringFixed(2),
 			Invested: pos.Cost.StringFixed(2),
 			Paper:    pos.Paper.StringFixed(2),
@@ -162,11 +171,15 @@ func positionTable(d *load.Data, base string, from time.Time, accountIDs []strin
 		g.Value, g.Paper = g.Value.Add(pos.Value), g.Paper.Add(pos.Paper)
 		g.Realized, g.Income = g.Realized.Add(pos.Realized), g.Income.Add(pos.Income)
 		groups[row.Kind] = g
+		invested[row.Kind] = invested[row.Kind].Add(pos.Cost.Round(2))
+		totalInvested = totalInvested.Add(pos.Cost.Round(2))
 	}
+	result.TotalInvested = totalInvested.StringFixed(2)
 	for kind, g := range groups {
 		total := GroupTotal{
 			Kind:     kind,
 			Value:    g.Value.StringFixed(2),
+			Invested: invested[kind].StringFixed(2),
 			Paper:    g.Paper.StringFixed(2),
 			Realized: g.Realized.StringFixed(2),
 			Income:   g.Income.StringFixed(2),
