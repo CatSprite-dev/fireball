@@ -20,6 +20,8 @@ const tab = ref<(typeof tabs)[number]>('Обзор')
 // Счета и период выбираются в шапке и действуют на весь «Обзор».
 // null — счета ещё не загружены, выбора пока нет.
 const accountIDs = ref<string[] | null>(null)
+// Выбор счетов словами, как на кнопке «Счета»: для строки периода.
+const accountsLabel = ref('')
 const period = ref('12m')
 // День, на который загружены данные: приходит с карточками «Обзора». Показывается, пока удачной
 // синхронизации ещё не было.
@@ -125,7 +127,7 @@ function refresh() {
 
     <!-- Счета и период — для «Обзора»: на других вкладках скрыты, но не уничтожаются, чтобы выбор сохранился. -->
     <div v-show="tab === 'Обзор'" class="cell control">
-      <AccountsFilter @change="ids => (accountIDs = ids)" />
+      <AccountsFilter @change="ids => (accountIDs = ids)" @label="text => (accountsLabel = text)" />
     </div>
 
     <div v-show="tab === 'Обзор'" class="cell control">
@@ -172,7 +174,7 @@ function refresh() {
     <!-- KeepAlive: при уходе на другую вкладку «Обзор» и «Пропорции» не уничтожаются — режим графика,
          галочки, сортировка, счёт и введённые цели сохраняются, данные заново не запрашиваются. -->
     <KeepAlive>
-      <OverviewPage v-if="tab === 'Обзор'" :accountIDs="accountIDs" :period="period" @as-of="d => (asOf = d)" />
+      <OverviewPage v-if="tab === 'Обзор'" v-model:period="period" :accountIDs="accountIDs" :accountsLabel="accountsLabel" @as-of="d => (asOf = d)" />
       <ProportionsPage v-else-if="tab === 'Пропорции'" />
     </KeepAlive>
     <div v-if="tab === 'Как считается'" class="empty">Раздел «{{ tab }}» пока не готов.</div>

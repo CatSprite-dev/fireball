@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import {computed, onBeforeUnmount, onMounted, ref} from 'vue'
-import type {Metrics} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
+import type {Metrics, Overview} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
 import HelpMark from '../HelpMark.vue'
-import {day, rub, signedPercent, signedRub, tone} from '../../format'
+import PeriodSwitch from './PeriodSwitch.vue'
+import {day, range, rub, signedPercent, signedRub, tone} from '../../format'
 
 // Панель справа поверх окна: показатели, которым не место на главном экране.
 // Все — за выбранный период и выбранные счета, с первого дня периода; от индекса не зависят. Цифры считает Go.
-const props = defineProps<{metrics: Metrics | null}>()
+// Период здесь тот же, что в шапке (v-model:period): смена пересчитывает весь «Обзор», и панель тоже.
+// Даты периода — из сводки overview, accountsLabel — выбор счетов словами, как на кнопке «Счета».
+const props = defineProps<{metrics: Metrics | null; overview: Overview | null; accountsLabel: string}>()
+const period = defineModel<string>('period', {required: true})
 
 const feesHelp = computed(() => {
   const p = props.metrics
@@ -63,6 +67,13 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
       </button>
     </div>
 
+    <div class="metric">
+      <span class="label">Период</span>
+      <PeriodSwitch v-model="period" short />
+      <span class="note muted">
+        <template v-if="overview">{{ range(overview.from, overview.asOf) }}</template><template v-if="overview && accountsLabel"> · </template>{{ accountsLabel }}
+      </span>
+    </div>
     <div class="metric">
       <span class="label">MWR, годовых <HelpMark text="Доходность на ваши реальные деньги с учётом сроков пополнений и выводов, в пересчёте на год. До налогов, как индекс MCFTR: удержанный налог считается выводом денег" /></span>
       <span class="number" :class="tone(metrics?.mwr)">{{ metrics?.mwr ? signedPercent(metrics.mwr) : '—' }}</span>

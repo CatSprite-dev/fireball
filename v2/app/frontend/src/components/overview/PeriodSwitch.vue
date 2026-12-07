@@ -1,15 +1,10 @@
 <script setup lang="ts">
-// Выбранный период живёт в шапке: v-model с кодом периода для сервиса.
-const selected = defineModel<string>({required: true})
+import {periods} from '../../periods'
 
-const periods = [
-  {code: '1m', label: '1М'},
-  {code: '3m', label: '3М'},
-  {code: '6m', label: '6М'},
-  {code: '12m', label: '12М'},
-  {code: '5y', label: '5 лет'},
-  {code: 'all', label: 'Всё время'},
-]
+// Выбранный период живёт в шапке: v-model с кодом периода для сервиса.
+// short — короткие подписи («Всё» вместо «Всё время»), для узкой панели.
+defineProps<{short?: boolean}>()
+const selected = defineModel<string>({required: true})
 </script>
 
 <template>
@@ -21,7 +16,7 @@ const periods = [
       :aria-pressed="p.code === selected"
       @click="selected = p.code"
     >
-      {{ p.label }}
+      {{ short ? p.short : p.button }}
     </button>
   </div>
 </template>

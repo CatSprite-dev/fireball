@@ -9,7 +9,8 @@ import VChart from 'vue-echarts'
 import type {Comparison, Point, ValueChart} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
 import {day} from '../../format'
 import type {ChartMode} from './chartMode'
-import {indexInfo} from '../../indexes'
+import {indexes, indexInfo} from '../../indexes'
+import SelectMenu from '../SelectMenu.vue'
 
 use([CanvasRenderer, LineChart, GraphicComponent, GridComponent, MarkLineComponent, TooltipComponent])
 // Месяцы на оси — по-русски.
@@ -22,15 +23,17 @@ const props = defineProps<{
   valueError: string
   comparison: Comparison | null
   comparisonError: string
-  index: string
 }>()
 const selected = defineModel<ChartMode>('mode', {required: true})
+// Индекс для сравнения выбирается здесь, над графиком; живёт на странице обзора: v-model:index.
+const index = defineModel<string>('index', {required: true})
+const indexOptions = indexes.map(i => ({value: i.code, title: i.button}))
 
-const tabs: {key: ChartMode; title: string}[] = [
-  {key: 'shadowTrades', title: 'Призрак сделок'},
-  {key: 'shadowDeposits', title: 'Призрак пополнений'},
-  {key: 'vsIndex', title: 'Портфель против индекса'},
-  {key: 'value', title: 'Стоимость портфеля'},
+const modes: {value: ChartMode; title: string}[] = [
+  {value: 'shadowTrades', title: 'Призрак сделок'},
+  {value: 'shadowDeposits', title: 'Призрак пополнений'},
+  {value: 'vsIndex', title: 'Портфель против индекса'},
+  {value: 'value', title: 'Стоимость портфеля'},
 ]
 
 // Цвета — из CSS-переменных, как у остального окна.
@@ -45,7 +48,7 @@ const lines = computed(() => {
   if (selected.value === 'value') return props.value ? [{name: 'Стоимость', points: props.value.points, shadow: false, ghost: false}] : []
   const c = props.comparison
   if (!c) return []
-  const i = indexInfo(props.index)
+  const i = indexInfo(index.value)
   switch (selected.value) {
     case 'shadowTrades':
       return [{name: 'Бумаги', points: c.shadowTrades.actual, shadow: false, ghost: false}, {name: `Призрак ${i.in}`, points: c.shadowTrades.shadow, shadow: true, ghost: true}]
@@ -66,7 +69,7 @@ const indexFrom = computed(() =>
   props.comparison?.compareFrom ? ` Индекс есть с ${day(props.comparison.compareFrom)}, сравнение с этой даты.` : '',
 )
 const note = computed(() => {
-  const i = indexInfo(props.index)
+  const i = indexInfo(index.value)
   switch (selected.value) {
     case 'shadowTrades':
       return `Призрак: те же покупки и продажи акций, облигаций и фондов, как если бы деньги шли ${i.in}.${indexFrom.value}`
@@ -194,8 +197,10 @@ const option = computed(() => ({
 
 <template>
   <div class="chart-panel">
-    <div class="seg modes" role="group" aria-label="Режим графика">
-      <button v-for="t in tabs" :key="t.key" type="button" :aria-pressed="t.key === selected" @click="selected = t.key">{{ t.title }}</button>
+    <div class="menus">
+      <SelectMenu v-model="selected" label="График" :options="modes" />
+      <!-- Индекс выбирается только для сравнения: на стоимость он не влияет. -->
+      <SelectMenu v-if="selected !== 'value'" v-model="index" label="Индекс" :options="indexOptions" />
     </div>
 
     <div class="legend">
@@ -230,10 +235,10 @@ const option = computed(() => ({
   padding: 14px 18px;
   background: var(--panel);
 }
-.modes button {
-  padding: 0 14px;
-  font-size: 13px;
-  font-weight: 500;
+.menus {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .legend {
   display: flex;

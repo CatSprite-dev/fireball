@@ -5,7 +5,8 @@ import type {Account} from '../../../bindings/github.com/CatSprite-dev/fireball/
 import {dataVersion, errorText} from '../../data'
 
 // Выбранные счета живут в шапке: фильтр только сообщает о каждом изменении.
-const emit = defineEmits<{change: [accountIDs: string[]]}>()
+// label — то же, что на кнопке («7 счетов из 10»), для строки периода; пока счетов нет — пусто.
+const emit = defineEmits<{change: [accountIDs: string[]]; label: [text: string]}>()
 
 const accounts = ref<Account[]>([])
 const selected = ref<string[]>([])
@@ -67,6 +68,8 @@ const summary = computed(() => {
   if (selected.value.length === 1) return accounts.value.find(a => a.id === selected.value[0])?.name ?? ''
   return plural(selected.value.length)
 })
+
+watch(() => (accounts.value.length ? `${summary.value} из ${accounts.value.length}` : ''), text => emit('label', text), {immediate: true})
 </script>
 
 <template>

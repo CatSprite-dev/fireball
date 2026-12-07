@@ -11,3 +11,13 @@ time=2026-12-07T15:48:56.451+03:00 level=INFO msg="candles synced" instruments=9
 time=2026-12-07T15:48:56.701+03:00 level=INFO msg="accrued synced" instruments=12 saved=116 not_found=0 failed=0
 time=2026-12-07T15:48:56.701+03:00 level=INFO msg=synced tables=9 failed=0 duration=2.843110958s
 time=2026-12-07T15:48:57.223+03:00 level=INFO msg="data read" accounts=10 events=6942 instruments=95 bonds=12 exchange=3837 duration=521.856166ms
+time=2026-12-07T16:46:15.958+03:00 level=INFO msg="data read" accounts=10 events=6942 instruments=95 bonds=12 exchange=3837 duration=899.836959ms
+time=2026-12-07T16:46:16.339+03:00 level=INFO msg="operations synced" saved=210 skipped_without_id=0 failed_accounts=0
+time=2026-12-07T16:46:16.527+03:00 level=INFO msg="portfolios synced" saved=7 failed_accounts=0
+time=2026-12-07T16:46:16.876+03:00 level=INFO msg="instruments synced" currencies=29 indicatives=78 requested=0 not_found=0 failed=0
+time=2026-12-07T16:46:16.970+03:00 level=INFO msg="bonds synced" requested=0 not_found=0 failed=0
+time=2026-12-07T16:46:17.066+03:00 level=INFO msg="logos synced" requested=0 not_found=0 failed=0
+time=2026-12-07T16:46:17.785+03:00 level=INFO msg="candles synced" instruments=95 saved=69 not_found=19 failed=0
+time=2026-12-07T16:46:18.045+03:00 level=INFO msg="accrued synced" instruments=12 saved=96 not_found=0 failed=0
+time=2026-12-07T16:46:18.045+03:00 level=INFO msg=synced tables=9 failed=0 duration=2.08702s
+time=2026-12-07T16:46:18.649+03:00 level=INFO msg="data read" accounts=10 events=6942 instruments=95 bonds=12 exchange=3837 duration=603.167959ms

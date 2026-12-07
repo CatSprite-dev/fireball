@@ -37,6 +37,11 @@ export function day(s: string | undefined): string {
   return `${d}.${m}.${y}`
 }
 
+// Отрезок дат через короткое тире: «07.12.2025 – 07.12.2026».
+export function range(from: string | undefined, to: string | undefined): string {
+  return `${day(from)} – ${day(to)}`
+}
+
 // Время RFC 3339 → «30.11.2026 09:15» по часам компьютера.
 const dateTimeFormat = new Intl.DateTimeFormat('ru-RU', {day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'})
 export function dateTime(s: string | undefined): string {

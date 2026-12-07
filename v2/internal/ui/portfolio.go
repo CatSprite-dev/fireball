@@ -20,6 +20,7 @@ import (
 type Overview struct {
 	Value    string `json:"value"`    // стоимость в базовой валюте с поправкой на необъяснённое расхождение, "1044651.48"
 	AsOf     string `json:"asOf"`     // день оценки, "2006-01-02"
+	From     string `json:"from"`     // первый день периода, "2006-01-02"; за всё время — день первой операции выбранных счетов
 	Invested string `json:"invested"` // пополнения минус выводы за период
 	Profit   string `json:"profit"`   // стоимость сегодня минус стоимость накануне периода минус вложено за период
 	Realized string `json:"realized"` // зафиксированная прибыль: сделки с комиссиями и клиринг (вариационная маржа, экспирация)
@@ -60,6 +61,7 @@ func overview(d *load.Data, base string, from time.Time, accountIDs []string, al
 	return Overview{
 		Value:    t.Value.StringFixed(2),
 		AsOf:     d.Today.Format(time.DateOnly),
+		From:     from.Format(time.DateOnly),
 		Invested: p.Invested.StringFixed(2),
 		Profit:   sumRounded(t.Paper, t.Realized, t.Income, t.AccountLevel, t.Overnight, t.Other, t.Unexplained).StringFixed(2),
 		Realized: t.Realized.StringFixed(2),

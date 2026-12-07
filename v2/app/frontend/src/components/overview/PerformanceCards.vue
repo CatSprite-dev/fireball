@@ -2,9 +2,9 @@
 import {computed} from 'vue'
 import type {Comparison, Overview, Point, ValueChart} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
 import HelpMark from '../HelpMark.vue'
-import {day, rub, signedPercent, signedRub, tone} from '../../format'
+import {day, range, rub, signedPercent, signedRub, tone} from '../../format'
 import type {ChartMode} from './chartMode'
-import {indexes, indexInfo} from '../../indexes'
+import {indexInfo} from '../../indexes'
 
 // Панель справа от графика: три строки итогов выбранного графика — «моё», «эталон», «дельта».
 // Цифры страница передаёт готовыми; окно их только показывает.
@@ -16,10 +16,9 @@ const props = defineProps<{
   comparison: Comparison | null
   comparisonError: string
   overview: Overview | null
+  index: string
 }>()
 defineEmits<{more: []}>()
-// Выбранный индекс живёт на странице обзора: v-model:index.
-const index = defineModel<string>('index', {required: true})
 
 const first = (points: Point[] | null | undefined) => points?.[0]
 const last = (points: Point[] | null | undefined) => points?.[points.length - 1]
@@ -27,12 +26,13 @@ const last = (points: Point[] | null | undefined) => points?.[points.length - 1]
 // color — цвет числа: me — как линия портфеля, bench — как линия индекса и призрака, fg — нейтральный,
 // pos/neg/muted — по знаку разницы. square — квадратик перед подписью: цвет линии, пустой или пунктирный.
 type Row = {label: string; sub: string; value: string; color: string; square: 'me' | 'bench' | 'empty' | 'dashed'; help: string}
+// from — первый день графика для заголовка: начало периода или начало сравнения, если индекс есть только позже.
 type Block = {from: string | undefined; unit: string; rows: Row[]}
 
 const block = computed<Block>(() => {
   const c = props.comparison
   const v = props.value
-  const i = indexInfo(index.value)
+  const i = indexInfo(props.index)
   switch (props.mode) {
     case 'vsIndex': {
       // Подпись — день начала периода или первый день индекса, если он позже. Первая точка линий обычно
@@ -92,21 +92,9 @@ const error = computed(() => (props.mode === 'value' ? props.valueError : props.
   <div class="column">
     <div class="row">
       <span class="caption">
-        <span class="label">{{ mode === 'value' ? 'Стоимость портфеля' : 'Сравнивать с' }}</span>
-        <span class="muted">С {{ day(block.from) }} · {{ block.unit }}</span>
-      </span>
-      <!-- Индекс выбирается только для сравнения: на стоимость он не влияет. -->
-      <span v-if="mode !== 'value'" class="choice" role="group" aria-label="Индекс для сравнения">
-        <button
-          v-for="i in indexes"
-          :key="i.code"
-          type="button"
-          :aria-pressed="i.code === index"
-          :title="i.title"
-          @click="index = i.code"
-        >
-          {{ i.button }}
-        </button>
+        <span class="label">Итог за период</span>
+        <!-- Пока данных нет, дат нет: строку не показываем. -->
+        <span v-if="block.from && overview?.asOf" class="muted">{{ range(block.from, overview.asOf) }} · {{ block.unit }}</span>
       </span>
     </div>
 
@@ -185,32 +173,6 @@ const error = computed(() => (props.mode === 'value' ? props.valueError : props.
 }
 .error {
   color: var(--neg);
-}
-/* Выбранный индекс — инверсия белым, как выбранный период и режим. */
-.choice {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-}
-.choice button {
-  height: 32px;
-  padding: 0 10px;
-  margin-left: -1px;
-  border: 1px solid var(--line);
-  border-radius: 0;
-  background: transparent;
-  color: var(--fg);
-  font-family: var(--cond);
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: .03em;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.choice button[aria-pressed="true"] {
-  border-color: var(--fg);
-  background: var(--fg);
-  color: var(--inv);
 }
 /* Один размер во всех режимах и строках: «−1 234 567,89» влезает рядом с подписью в окне шириной 1000. */
 .number {

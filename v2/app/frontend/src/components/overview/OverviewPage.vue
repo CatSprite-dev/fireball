@@ -9,12 +9,17 @@ import type {ChartMode} from './chartMode'
 import PositionsTable from './PositionsTable.vue'
 import MoreMetrics from './MoreMetrics.vue'
 import {dataVersion, errorText} from '../../data'
+import {range} from '../../format'
+import {periodName} from '../../periods'
 
 // Счета и период выбираются в шапке. null — счета ещё не загружены, выбора пока нет.
-const props = defineProps<{accountIDs: string[] | null; period: string}>()
+// Период меняет и панель «Другие показатели»: значение одно, общее с шапкой (v-model:period).
+// accountsLabel — выбор счетов словами, как на кнопке «Счета».
+const props = defineProps<{accountIDs: string[] | null; accountsLabel: string}>()
+const period = defineModel<string>('period', {required: true})
 const emit = defineEmits<{asOf: [day: string]}>()
 
-// Индекс для сравнения: выбирается в панели справа, живёт здесь — вместе с остальным состоянием обзора.
+// Индекс для сравнения: выбирается над графиком, живёт здесь — вместе с остальным состоянием обзора.
 // От него зависит только сравнение (Comparison); стоимость и «Другие показатели» — нет.
 const index = ref('MCFTR')
 
@@ -66,26 +71,33 @@ function request<T>(
   }, {immediate: true})
 }
 
-request(() => [props.accountIDs, props.period], ([ids, p]) => PortfolioService.Overview(ids as string[], p as string), overview, overviewError,
+request(() => [props.accountIDs, period.value], ([ids, p]) => PortfolioService.Overview(ids as string[], p as string), overview, overviewError,
   r => emit('asOf', r.asOf))
-request(() => [props.accountIDs, props.period], ([ids, p]) => PortfolioService.Value(ids as string[], p as string), value, valueError)
-request(() => [props.accountIDs, props.period], ([ids, p]) => PortfolioService.Metrics(ids as string[], p as string), metrics, null)
-request(() => [props.accountIDs, props.period, index.value], ([ids, p, i]) => PortfolioService.Comparison(ids as string[], p as string, i as string),
+request(() => [props.accountIDs, period.value], ([ids, p]) => PortfolioService.Value(ids as string[], p as string), value, valueError)
+request(() => [props.accountIDs, period.value], ([ids, p]) => PortfolioService.Metrics(ids as string[], p as string), metrics, null)
+request(() => [props.accountIDs, period.value, index.value], ([ids, p, i]) => PortfolioService.Comparison(ids as string[], p as string, i as string),
   comparison, comparisonError)
 </script>
 
 <template>
   <div class="page">
+    <p class="period-line">
+      <span class="label">Период</span>
+      <span>
+        <span class="strong">{{ periodName(period) }}<template v-if="overview"> · {{ range(overview.from, overview.asOf) }}</template></span>
+        <span v-if="accountsLabel" class="muted"> · {{ accountsLabel }}</span>
+      </span>
+    </p>
     <SummaryCards :overview="overview" :error="overviewError" :period="period" />
 
     <section class="chart-block" aria-label="График">
       <PortfolioCharts
         v-model:mode="mode"
+        v-model:index="index"
         :value="value"
         :valueError="valueError"
         :comparison="comparison"
         :comparisonError="comparisonError"
-        :index="index"
       />
       <PerformanceCards
         :mode="mode"
@@ -94,14 +106,14 @@ request(() => [props.accountIDs, props.period, index.value], ([ids, p, i]) => Po
         :comparison="comparison"
         :comparisonError="comparisonError"
         :overview="overview"
-        v-model:index="index"
+        :index="index"
         @more="more = true"
       />
     </section>
 
     <PositionsTable :accountIDs="accountIDs" :period="period" />
 
-    <MoreMetrics v-if="more" :metrics="metrics" @close="more = false" />
+    <MoreMetrics v-if="more" v-model:period="period" :metrics="metrics" :overview="overview" :accountsLabel="accountsLabel" @close="more = false" />
   </div>
 </template>
 
@@ -110,6 +122,16 @@ request(() => [props.accountIDs, props.period, index.value], ([ids, p, i]) => Po
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+.period-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 0;
+}
+.strong {
+  font-weight: 600;
 }
 .chart-block {
   display: grid;
