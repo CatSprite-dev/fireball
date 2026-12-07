@@ -71,8 +71,8 @@ jobs:
         run: |
           wails3 task darwin:package:universal
           wails3 task darwin:create:dmg
-          lipo -info bin/fireball.app/Contents/MacOS/fireball
-          mv bin/fireball.dmg "bin/Fireball-Outcome-${{ steps.version.outputs.version }}-macos-universal.dmg"
+          lipo -info "bin/Fireball Outcome.app/Contents/MacOS/fireball"
+          mv "bin/Fireball Outcome.dmg" "bin/Fireball-Outcome-${{ steps.version.outputs.version }}-macos-universal.dmg"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -133,9 +133,9 @@ jobs:
         run: |
           version="${{ steps.version.outputs.version }}"
           numeric="${{ steps.version.outputs.numeric }}"
-          sed -i -e "s/\"file_version\": \"0.1.0\"/\"file_version\": \"$numeric\"/" \
-                 -e "s/\"ProductVersion\": \"0.1.0\"/\"ProductVersion\": \"$version\"/" info.json
-          sed -i "s/!define INFO_PRODUCTVERSION \"0.1.0\"/!define INFO_PRODUCTVERSION \"$numeric\"/" nsis/wails_tools.nsh
+          sed -i -e "s/\"file_version\": \"[^\"]*\"/\"file_version\": \"$numeric\"/" \
+                 -e "s/\"ProductVersion\": \"[^\"]*\"/\"ProductVersion\": \"$version\"/" info.json
+          sed -i "s/!define INFO_PRODUCTVERSION \"[^\"]*\"/!define INFO_PRODUCTVERSION \"$numeric\"/" nsis/wails_tools.nsh
           grep -q "\"file_version\": \"$numeric\"" info.json
           grep -q "\"ProductVersion\": \"$version\"" info.json
           grep -q "!define INFO_PRODUCTVERSION \"$numeric\"" nsis/wails_tools.nsh

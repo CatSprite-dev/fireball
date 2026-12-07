@@ -28,6 +28,7 @@
 7. **Windows:** `Windows: application.WindowsWindow{...}`, отступ под кнопки окна только на macOS, проверка на настоящей Windows (и хранилище токена).
 8. **Выпуск:** сборки `.dmg` и `.exe`, README, лицензия AGPL v3 (копилефт: изменённые версии, в том числе запущенные как сервис, тоже обязаны быть открытыми); файл LICENSE в корень репозитория, решение про подпись приложения; перед релизом обновить справочник сплитов (`go run ./tools/splitdata`, `go run ./tools/splitgen`). 
    - ~~сборки `.dmg` и `.exe`~~ — сделано: `.github/workflows/release.yml` в корне репозитория, macOS universal (arm64 + Intel) и установщик NSIS для Windows amd64; по тегу v* в черновик релиза, вручную только артефакты;
+   - ~~имена вместо заготовок Wails~~ — сделано: «Fireball Outcome» в `build/config.yml` (продукт, автор, «Fireball Outcome.app», Program Files\Fireball Outcome, «Пуск» и «Программы»), идентификатор io.github.catsprite-dev.fireball-outcome; исполняемый файл остаётся `fireball`;
    - подпись: нет, сознательно для пробы (macOS предупредит о неизвестном разработчике, Windows покажет SmartScreen);
    - ~~путь к базе по умолчанию~~ — сделано: `store.Path`, база в папке данных пользователя (macOS ~/Library/Application Support/Fireball Outcome, Windows %AppData%\Fireball Outcome), FIREBALL_DB только чтобы переопределить для разработки; `.env` необязателен;
 9. **Вливание `v2` в `main`:** проверить, что CI не собирает Wails-часть; в `.github/workflows/release.yml` поменять `PROJECT: v2` на `"."`.

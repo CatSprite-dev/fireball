@@ -1,7 +1,7 @@
 [Desktop Entry]
 Version=1.0
-Name=My Product
-Comment=A fireball application
+Name=Fireball Outcome
+Comment=Учёт инвестиций для клиентов Т-Инвестиций
 # The Exec line includes %u to pass the URL to the application
 Exec=/usr/local/bin/fireball %u
 Terminal=false
