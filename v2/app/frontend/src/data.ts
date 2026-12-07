@@ -18,6 +18,13 @@ Events.On('data:updated', () => {
   dataVersion.value++
 })
 
+// Собрать данные не удалось (ui.EventDataFailed): у окна прежние данные, data:updated не придёт.
+// dataFailures растёт на каждое событие: кто ждал новых данных, перестаёт ждать.
+export const dataFailures = ref(0)
+Events.On('data:failed', () => {
+  dataFailures.value++
+})
+
 // Состояние синхронизации с брокером: идёт ли обновление, итог последнего, время последнего удачного.
 // Go шлёт sync:status при каждой смене — окно запрашивает его заново. null — ещё не знаем.
 // loadSyncStatus можно позвать и самому, чтобы точно получить состояние не старше вызова.

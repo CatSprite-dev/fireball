@@ -12,6 +12,7 @@ import {rowID, type TargetRow} from './targetRow'
 // (change), а цифры плана берёт из ответа Go по uid строки. План считает Go, окно только показывает.
 // «Сейчас» и «После» — доли от всего счёта; «Цель» — как задано в целях.
 // stale — цели или деньги уже поменялись, а план ещё прежний: его цифры видны бледнее.
+// failed — пересчитать после сохранения целей не удалось: текст вместо «Пересчитываю…».
 const props = defineProps<{
   accountID: string
   rows: TargetRow[]
@@ -19,6 +20,7 @@ const props = defineProps<{
   error: string
   waiting: string
   stale: boolean
+  failed: string
 }>()
 const emit = defineEmits<{change: [rows: TargetRow[]]}>()
 
@@ -109,6 +111,7 @@ function percent(s: string): string {
     <div class="head">
       <h2 class="label">Цели и план · {{ rows.length }}</h2>
       <span v-if="stale" class="muted">Пересчитываю…</span>
+      <span v-else-if="failed" class="error" role="alert">{{ failed }}</span>
     </div>
 
     <div class="scroll">
@@ -247,6 +250,9 @@ function percent(s: string): string {
 }
 .head h2 {
   margin: 0;
+}
+.head .error {
+  color: var(--neg);
 }
 .scroll {
   overflow-x: auto;

@@ -20,6 +20,10 @@ var ErrNotReady = errors.New("data not ready")
 // EventDataUpdated — событие для окна: собраны новые данные, их надо запросить заново.
 const EventDataUpdated = "data:updated"
 
+// EventDataFailed — событие для окна: собрать данные из базы не удалось, у окна прежние данные. Окно,
+// которое ждало новых данных (Пропорции после SetTargets), перестаёт ждать: data:updated не придёт.
+const EventDataFailed = "data:failed"
+
 // EventSyncStatus — событие для окна: состояние синхронизации изменилось, его надо запросить (SyncStatus).
 const EventSyncStatus = "sync:status"
 
@@ -50,6 +54,8 @@ type PortfolioService struct {
 	logger    *slog.Logger
 	data      atomic.Pointer[load.Data]
 	notify    func() // сообщает окну о новых данных; в ServiceStartup — событие Wails
+	// readFailed сообщает окну, что собрать данные не удалось (EventDataFailed); в ServiceStartup — событие Wails.
+	readFailed func()
 	// statusChanged сообщает окну, что состояние синхронизации изменилось; в ServiceStartup — событие Wails.
 	statusChanged func()
 
@@ -78,7 +84,7 @@ type PortfolioService struct {
 // NewPortfolioService — сервис портфеля поверх источника данных source;
 // saveToken сохраняет токен, проверенный в SetToken.
 func NewPortfolioService(source Source, saveToken func(string) error, base string, logger *slog.Logger) *PortfolioService {
-	return &PortfolioService{source: source, saveToken: saveToken, base: base, logger: logger, notify: func() {}, statusChanged: func() {}}
+	return &PortfolioService{source: source, saveToken: saveToken, base: base, logger: logger, notify: func() {}, readFailed: func() {}, statusChanged: func() {}}
 }
 
 // ServiceStartup вызывается Wails при запуске приложения. Окно не ждёт данных:
@@ -86,6 +92,7 @@ func NewPortfolioService(source Source, saveToken func(string) error, base strin
 func (s *PortfolioService) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
 	s.lifetime.Store(&ctx)
 	s.notify = func() { application.Get().Event.Emit(EventDataUpdated) }
+	s.readFailed = func() { application.Get().Event.Emit(EventDataFailed) }
 	s.statusChanged = func() { application.Get().Event.Emit(EventSyncStatus) }
 	go s.start(ctx)
 	return nil
@@ -145,7 +152,7 @@ func connectError(err error) error {
 }
 
 // publish собирает данные из базы и показывает их окну, если за это время не показали снимок,
-// собранный позже. Ошибка Read — данные остаются прежними. Кроме load.UnsupportedError: в базе есть
+// собранный позже. Ошибка Read — данные остаются прежними, окно получает EventDataFailed. Кроме load.UnsupportedError: в базе есть
 // операции, которые не посчитать, и цифры (даже прежние) были бы неверны. Тогда данных у окна нет,
 // а в SyncStatus список этих операций; следующий удачный Read его снимает.
 func (s *PortfolioService) publish(ctx context.Context) error {
@@ -153,6 +160,7 @@ func (s *PortfolioService) publish(ctx context.Context) error {
 	d, err := s.source.Read(ctx)
 	var unsupported *load.UnsupportedError
 	if err != nil && !errors.As(err, &unsupported) {
+		s.readFailed()
 		return err
 	}
 	s.publishing.Lock()

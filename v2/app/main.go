@@ -112,9 +112,10 @@ func run(logger, wailsLogger *slog.Logger, dbPath, logDir string) error {
 	})
 
 	app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:  "Fireball Outcome",
-		Width:  1000,
-		Height: 618,
+		Title: "Fireball Outcome",
+		// Высота — чтобы экран ввода токена (шапка, инструкция, поле, кнопка) помещался без прокрутки.
+		Width:  1200,
+		Height: 860,
 		Mac: application.MacWindow{
 			InvisibleTitleBarHeight: 50,
 			Backdrop:                application.MacBackdropTranslucent,

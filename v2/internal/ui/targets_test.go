@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"sync"
@@ -152,6 +153,34 @@ func TestSetTargetsNeedSync(t *testing.T) {
 			waitIdle(t, s)
 			if src.syncs != c.syncs || src.reads != 1 {
 				t.Errorf("синхронизаций %d, сборок %d; want %d и 1", src.syncs, src.reads, c.syncs)
+			}
+		})
+	}
+}
+
+// Сборка данных после SetTargets упала — и только сборка из базы, и через обновление, которое SetTargets
+// запустил: окно получает data:failed, а не data:updated, иначе «Пересчитываю…» в Пропорциях висит.
+func TestSetTargetsReadFailed(t *testing.T) {
+	for _, needSync := range []bool{false, true} {
+		t.Run(map[bool]string{false: "только сборка", true: "через обновление"}[needSync], func(t *testing.T) {
+			src := &fakeSource{accounts: []string{"acc"}, needSync: needSync, connected: true, readErr: errors.New("database is locked")}
+			s := NewPortfolioService(src, func(string) error { return nil }, "RUB", slog.New(slog.NewTextHandler(io.Discard, nil)))
+			updated, failed := make(chan struct{}, 10), make(chan struct{}, 10)
+			s.notify = func() { updated <- struct{}{} }
+			s.readFailed = func() { failed <- struct{}{} }
+			if err := s.SetTargets(context.Background(), "acc", []TargetInput{{Key: "sber", UID: "sber-uid", Weight: "100"}}); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-failed:
+			case <-updated:
+				t.Fatal("data:updated при упавшей сборке")
+			case <-time.After(time.Second):
+				t.Fatal("окно не узнало, что сборка не удалась")
+			}
+			waitIdle(t, s)
+			if len(updated) != 0 {
+				t.Error("data:updated при упавшей сборке")
 			}
 		})
 	}

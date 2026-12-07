@@ -6,7 +6,7 @@ import ProportionsTable from './ProportionsTable.vue'
 import {rowID, type TargetRow} from './targetRow'
 import {normalizePercent, validPercent} from '../../percent'
 import {rub} from '../../format'
-import {dataVersion, errorText} from '../../data'
+import {dataFailures, dataVersion, errorText} from '../../data'
 
 // Вкладка «Пропорции»: цели одного счёта и план, как к ним приблизиться. Счёт выбирается здесь,
 // не в шапке. Всё считает Go; окно хранит то, что человек вводит, и показывает план.
@@ -72,6 +72,7 @@ let awaitingData = false
 function edit(next: TargetRow[]) {
   rows.value = next
   changed.value = true
+  recalcFailed.value = false
   saveFor = accountID.value
   clearTimeout(saveTimer)
   saveTimer = setTimeout(save, 500)
@@ -105,10 +106,21 @@ onBeforeUnmount(() => {
 
 // Новые данные после сохранения — план теперь знает новые цели. Если человек успел изменить
 // что-то ещё, ждём и следующего сохранения.
+// recalcFailed — собрать данные после сохранения не удалось (data:failed): «Пересчитываю…» снимается,
+// вместо него просьба обновить данные; снимается новыми данными или новой правкой.
+const recalcFailed = ref(false)
 watch(dataVersion, () => {
+  recalcFailed.value = false
   if (awaitingData && saveTimer === undefined) {
     awaitingData = false
     changed.value = false
+  }
+})
+watch(dataFailures, () => {
+  if (awaitingData && saveTimer === undefined) {
+    awaitingData = false
+    changed.value = false
+    recalcFailed.value = true
   }
 })
 
@@ -204,6 +216,7 @@ const stale = computed(() => changed.value || (moneyMode.value === 'custom' && a
       :error="planError"
       :waiting="waiting"
       :stale="stale"
+      :failed="recalcFailed ? 'Не удалось пересчитать, попробуйте обновить данные' : ''"
       @change="edit"
     />
 
