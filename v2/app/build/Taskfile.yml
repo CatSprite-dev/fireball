@@ -188,18 +188,15 @@ tasks:
     cmds:
       - wails3 generate bindings -f '{{.BUILD_FLAGS}}' -clean=true{{if eq .OBFUSCATED "true"}} -obfuscated{{end}} -ts -i
 
+  # Иконки не генерируются: готовые файлы из v2/design/icon (мелкие размеры там нарисованы отдельно).
+  # Задача только проверяет, что они на месте.
   generate:icons:
-    summary: Generates Windows `.ico` and Mac `.icns` from an image; on macOS, `-iconcomposerinput appicon.icon -macassetdir darwin` also produces `Assets.car` from a `.icon` file (skipped on other platforms).
+    summary: Checks that the prebuilt icons from v2/design/icon are in place
     run: once
     dir: build
-    sources:
-      - "appicon.png"
-      - "appicon.icon"
-    generates:
-      - "darwin/icons.icns"
-      - "windows/icon.ico"
-    cmds:
-      - wails3 generate icons -input appicon.png -macfilename darwin/icons.icns -windowsfilename windows/icon.ico -iconcomposerinput appicon.icon -macassetdir darwin
+    preconditions:
+      - sh: test -f appicon.png && test -f darwin/icons.icns && test -f windows/icon.ico
+        msg: "Icons missing: copy appicon.png, fireball.icns and fireball.ico from v2/design/icon (see v2/CLAUDE.md)"
 
   dev:frontend:
     summary: Runs the frontend in development mode
