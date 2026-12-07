@@ -2,12 +2,10 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
-	"path/filepath"
 
 	"github.com/joho/godotenv"
 	"github.com/shopspring/decimal"
@@ -41,17 +39,16 @@ func run(logger *slog.Logger) error {
 	if token == "" {
 		logger.Warn("T_INVEST_TOKEN_ALL is not set, using stored data only")
 	}
-	dbPath := os.Getenv("FIREBALL_DB")
-	if dbPath == "" {
-		return errors.New("FIREBALL_DB environment variable is not set")
+	dbPath, err := store.Path()
+	if err != nil {
+		return err
 	}
+	// В пути имя пользователя: только на уровне Debug.
+	logger.Debug("db path", "path", dbPath)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 
-	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
-		return fmt.Errorf("create db dir: %w", err)
-	}
 	st, err := store.Open(ctx, dbPath, logger)
 	if err != nil {
 		return fmt.Errorf("open store: %w", err)

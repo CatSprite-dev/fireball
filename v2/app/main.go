@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"path/filepath"
 
 	"github.com/joho/godotenv"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -40,17 +39,16 @@ func run(logger *slog.Logger) error {
 			return fmt.Errorf("load ../.env: %w", err)
 		}
 	}
-	dbPath := os.Getenv("FIREBALL_DB")
-	if dbPath == "" {
-		return errors.New("FIREBALL_DB is not set: put it in v2/.env or the environment")
+	dbPath, err := store.Path()
+	if err != nil {
+		return err
 	}
+	// В пути имя пользователя: только на уровне Debug.
+	logger.Debug("db path", "path", dbPath)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 
-	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
-		return fmt.Errorf("create db dir: %w", err)
-	}
 	// Временная база от перекачки, прерванной закрытием программы, больше не нужна.
 	if err := store.RemoveTemp(dbPath, logger); err != nil {
 		logger.Warn("temp db not removed", "error", err)
