@@ -48,3 +48,4 @@ v2/data/*.db*
 !v2/data/splits/splits_yahoo.json
 !internal/tinvest/certs/*.cer
 v2/design/mockups/
+v2/data/logs/
