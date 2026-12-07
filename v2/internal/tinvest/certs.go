@@ -12,9 +12,10 @@ import (
 )
 
 // certFiles — корневой и промежуточные сертификаты Минцифры (Russian Trusted Root CA) с gosuslugi.ru/crt:
-// на чистой Windows их нет в системе, а брокер подписан ими. PEM или DER (.cer, .crt).
+// на чистой Windows их нет в системе, а брокер подписан ими. Только .cer (внутри PEM или DER): README
+// и прочие файлы папки не встраиваются.
 //
-//go:embed certs
+//go:embed certs/*.cer
 var certFiles embed.FS
 
 // rootCAs — системные корни плюс встроенные сертификаты, только для нашего транспорта. Системный пул

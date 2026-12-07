@@ -12,12 +12,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -139,6 +142,25 @@ func TestEmbeddedCerts(t *testing.T) {
 	}
 	if len(certs) == 0 || !root {
 		t.Errorf("встроено %d сертификатов, корень Минцифры: %v", len(certs), root)
+	}
+}
+
+// Посторонние файлы папки certs (README.md) не встраиваются: в разбор идут только .cer.
+func TestEmbeddedOnlyCer(t *testing.T) {
+	if _, err := os.Stat("certs/README.md"); err != nil {
+		t.Fatalf("certs/README.md нужен для проверки: %v", err)
+	}
+	err := fs.WalkDir(certFiles, "certs", func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && path.Ext(p) != ".cer" {
+			t.Errorf("встроен посторонний файл %s", p)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := embeddedCerts(); err != nil {
+		t.Errorf("разбор встроенных: %v", err)
 	}
 }
 
