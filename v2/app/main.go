@@ -121,7 +121,16 @@ func run(logger, wailsLogger *slog.Logger, dbPath, logDir string) error {
 			Backdrop:                application.MacBackdropTranslucent,
 			TitleBar:                application.MacTitleBarHiddenInset,
 		},
-		BackgroundColour: application.NewRGB(6, 7, 15),
+		// У приложения только тёмная тема: на Windows заголовок и рамка тёмные при любой теме системы.
+		// CustomTheme (цвет как у фона окна) работает только на Windows 11, на 10 остаётся тёмная тема.
+		Windows: application.WindowsWindow{
+			Theme: application.Dark,
+			CustomTheme: application.ThemeSettings{
+				DarkModeActive:   windowFrame(),
+				DarkModeInactive: windowFrame(),
+			},
+		},
+		BackgroundColour: application.NewRGB(windowBg.r, windowBg.g, windowBg.b),
 		URL:              "/",
 	})
 
@@ -129,4 +138,21 @@ func run(logger, wailsLogger *slog.Logger, dbPath, logDir string) error {
 		return fmt.Errorf("run app: %w", err)
 	}
 	return nil
+}
+
+type rgb struct{ r, g, b uint8 }
+
+// windowBg: фон окна, он же цвет заголовка и рамки на Windows.
+var windowBg = rgb{6, 7, 15}
+
+// windowTitleText: как основной текст окна (--fg в style.css).
+var windowTitleText = rgb{242, 243, 245}
+
+// windowFrame даёт новый набор цветов: Wails хранит указатели, общий набор не делим.
+func windowFrame() *application.WindowTheme {
+	return &application.WindowTheme{
+		TitleBarColour:  application.NewRGBPtr(windowBg.r, windowBg.g, windowBg.b),
+		BorderColour:    application.NewRGBPtr(windowBg.r, windowBg.g, windowBg.b),
+		TitleTextColour: application.NewRGBPtr(windowTitleText.r, windowTitleText.g, windowTitleText.b),
+	}
 }
