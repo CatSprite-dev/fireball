@@ -89,7 +89,13 @@ func indicators(d *load.Data, base string, accountIDs []string, period string) (
 			result.DrawdownRecovered = dd.Recovered.Format(time.DateOnly)
 		}
 	}
-	if c, ok := metrics.CalmarRatio(since(growth, active.AddDate(0, 0, -1))); annual && ok {
+	// Годовые — с накануне периода, если счёт уже был (иначе теряется рост первого дня);
+	// с первой операции, если она не раньше начала: до неё портфеля нет, пустой день занизил бы годовые.
+	start := active
+	if activeFrom(events, before).Before(from) {
+		start = before
+	}
+	if c, ok := metrics.CalmarRatio(since(growth, start)); annual && ok {
 		result.Calmar, result.CalmarAnnual = c.Ratio.StringFixed(2), c.Annual.Mul(decimal.NewFromInt(100)).StringFixed(2)
 	}
 	return result, nil
