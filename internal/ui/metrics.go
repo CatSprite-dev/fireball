@@ -89,7 +89,7 @@ func indicators(d *load.Data, base string, accountIDs []string, period string) (
 			result.DrawdownRecovered = dd.Recovered.Format(time.DateOnly)
 		}
 	}
-	if c, ok := metrics.CalmarRatio(since(growth, active)); annual && ok {
+	if c, ok := metrics.CalmarRatio(since(growth, active.AddDate(0, 0, -1))); annual && ok {
 		result.Calmar, result.CalmarAnnual = c.Ratio.StringFixed(2), c.Annual.Mul(decimal.NewFromInt(100)).StringFixed(2)
 	}
 	return result, nil
