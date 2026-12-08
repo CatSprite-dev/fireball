@@ -1,0 +1,52 @@
+# Проверка кода на pull request и push в main: go vet, go test и сборка фронтенда на Linux.
+# Релизы (.dmg и .exe) собирает release.yml по тегу v*.
+name: ci
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Имя check постоянное: по нему обязательная проверка в защите ветки main.
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/frontend/package-lock.json
+
+      # Wails v3.0.0 на Linux по умолчанию через cgo: gtk4, webkitgtk-6.0, libsoup-3.0
+      # (gio-unix-2.0 и x11 приходят с libgtk-4-dev). gcc и pkg-config в образе уже есть.
+      - name: Install GTK and WebKitGTK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libwebkitgtk-6.0-dev libsoup-3.0-dev
+
+      - name: Vet and test
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Build frontend
+        working-directory: app/frontend
+        run: |
+          npm ci
+          npm run build
