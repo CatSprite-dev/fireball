@@ -116,12 +116,17 @@ func run(logger, wailsLogger *slog.Logger, dbPath, logDir string) error {
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title: "Fireball Outcome",
 		// Высота — чтобы экран ввода токена (шапка, инструкция, поле, кнопка) помещался без прокрутки.
-		Width:  1200,
+		Width:  1340,
 		Height: 860,
+		// Минимум: шапка со всеми сокращениями при 10 счетах в одну строку (по замеру 1218px, плюс более
+		// длинная строка «Обновлено», рамка и полоса прокрутки Windows), по высоте видны шапка, сводка
+		// и график (~714px, плюс заголовок Windows). На Windows это размер окна с рамкой, на macOS содержимого.
+		MinWidth:  1340,
+		MinHeight: 760,
 		// При запуске окно развёрнуто на рабочую область (Windows maximise), не во весь экран;
-		// 1200×860 — размер, когда его вернут из развёрнутого.
+		// 1340×860 — размер, когда его вернут из развёрнутого.
 		StartState: application.WindowStateMaximised,
-		Mac:application.MacWindow{
+		Mac: application.MacWindow{
 			InvisibleTitleBarHeight: 50,
 			Backdrop:                application.MacBackdropTranslucent,
 			TitleBar:                application.MacTitleBarHiddenInset,
@@ -140,11 +145,16 @@ func run(logger, wailsLogger *slog.Logger, dbPath, logDir string) error {
 	})
 
 	// На macOS Wails v3.0.0 применяет StartState (zoom) сразу после создания окна, до показа: оно
-	// показывается позже, после загрузки страницы, и остаётся 1200×860. Разворачиваем, когда окно
-	// впервые стало активным; уже развёрнутое Maximise не трогает.
+	// показывается позже, после загрузки страницы, и остаётся 1340×860. Разворачиваем, когда окно
+	// впервые стало активным; уже развёрнутое Maximise не трогает. Maximise снимает минимальный размер
+	// (DisableSizeConstraints), а вернул бы его только UnMaximise из кода: выход из развёрнутого кнопкой
+	// окна делает macOS, и минимума бы не было. Поэтому он возвращается сразу.
 	var maximise sync.Once
 	window.OnWindowEvent(events.Mac.WindowDidBecomeKey, func(*application.WindowEvent) {
-		maximise.Do(func() { window.Maximise() })
+		maximise.Do(func() {
+			window.Maximise()
+			window.EnableSizeConstraints()
+		})
 	})
 
 	if err := app.Run(); err != nil {

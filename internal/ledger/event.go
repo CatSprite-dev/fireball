@@ -75,4 +75,6 @@ type Event struct {
 	Amount          money.Money
 	BaseAmount      money.Money
 	AccruedInterest money.Money
+	// BaseAccruedInterest — НКД в базовой валюте (ApplyBase); с BaseAmount складывается только он.
+	BaseAccruedInterest money.Money
 }

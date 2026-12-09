@@ -75,7 +75,7 @@ func ByInstrument(events []Event, currencyByAsset map[string]string) map[string]
 		amount := e.BaseAmount.Amount
 		switch e.OperationKind {
 		case KindBuy:
-			nkd := e.AccruedInterest.Amount
+			nkd := e.BaseAccruedInterest.Amount
 			price := amount.Add(nkd)
 			f.Bought = f.Bought.Add(price)
 			f.Income = f.Income.Sub(nkd)
@@ -84,7 +84,7 @@ func ByInstrument(events []Event, currencyByAsset map[string]string) map[string]
 			f.Quantity = f.Quantity.Add(quantity)
 			f.record(e.Date)
 		case KindSell:
-			nkd := e.AccruedInterest.Amount
+			nkd := e.BaseAccruedInterest.Amount
 			price := amount.Sub(nkd)
 			f.Sold = f.Sold.Add(price)
 			f.Income = f.Income.Add(nkd)

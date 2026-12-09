@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed, onBeforeUnmount, ref, watch} from 'vue'
+import {computed, nextTick, onBeforeUnmount, ref, watch} from 'vue'
 import OverviewPage from './components/overview/OverviewPage.vue'
 import ProportionsPage from './components/proportions/ProportionsPage.vue'
 import AccountsFilter from './components/overview/AccountsFilter.vue'
@@ -49,19 +49,54 @@ onBeforeUnmount(() => {
 
 const hhmm = new Intl.DateTimeFormat('ru-RU', {hour: '2-digit', minute: '2-digit'})
 const ddmm = new Intl.DateTimeFormat('ru-RU', {day: '2-digit', month: '2-digit'})
-// Строка в шапке: идёт обновление, только что, время последнего удачного (сегодня — без даты).
+// Строка в шапке: идёт обновление, только что, время последнего удачного (сегодня без даты).
+// short: та же строка, когда шапке не хватает места: «20:42» вместо «Обновлено в 20:42».
 const updated = computed(() => {
   const st = syncStatus.value
-  if (st?.running) return 'Обновляю…'
-  if (justUpdated.value) return 'Обновлено только что'
+  if (st?.running) return {full: 'Обновляю…', short: 'Обновляю…'}
+  if (justUpdated.value) return {full: 'Обновлено только что', short: 'Только что'}
   if (st?.syncedAt) {
     const at = new Date(st.syncedAt)
     return at.toDateString() === now.value.toDateString()
-      ? `Обновлено в ${hhmm.format(at)}`
-      : `Обновлено ${ddmm.format(at)} в ${hhmm.format(at)}`
+      ? {full: `Обновлено в ${hhmm.format(at)}`, short: hhmm.format(at)}
+      : {full: `Обновлено ${ddmm.format(at)} в ${hhmm.format(at)}`, short: `${ddmm.format(at)} ${hhmm.format(at)}`}
   }
-  return asOf.value ? `Данные на ${day(asOf.value)}` : ''
+  const text = asOf.value ? `Данные на ${day(asOf.value)}` : ''
+  return {full: text, short: asOf.value ? day(asOf.value) : ''}
 })
+
+// Шапка всегда в одну строку. Если не помещается, сжимается по шагам: 1: «Обновлено в 20:42» до «20:42»,
+// 2: ещё и короткие подписи периода («Всё» вместо «Всё время»), 3: ещё и без надписи FIREBALL OUTCOME
+// (логотип остаётся). Шаг подбирается заново при смене ширины
+// окна и содержимого шапки: от полного вида к сжатому, первый, при котором ничего не вылезает.
+const header = ref<HTMLElement | null>(null)
+const squeeze = ref(0)
+let fitting = 0
+async function fit() {
+  const current = ++fitting
+  for (let level = 0; level <= 3; level++) {
+    squeeze.value = level
+    await nextTick()
+    const el = header.value
+    if (current !== fitting || !el || el.scrollWidth <= el.clientWidth) return
+  }
+}
+const updatedText = computed(() => (squeeze.value > 0 ? updated.value.short : updated.value.full))
+const updatedTip = computed(() => {
+  const st = syncStatus.value
+  if (squeeze.value > 0 && updated.value.short !== updated.value.full) return updated.value.full + '.'
+  return st?.syncedAt ? `Последнее обновление ${dateTime(st.syncedAt)}` : undefined
+})
+// Ширина окна: ResizeObserver на шапке (она появляется после экрана токена). Содержимое: строка
+// «Обновлено», вкладка, подпись счетов (меняется и когда счета загрузились), год на кнопке периода.
+const resize = new ResizeObserver(() => fit())
+watch(header, (el, old) => {
+  if (old) resize.unobserve(old)
+  if (el) resize.observe(el)
+})
+watch(() => [updated.value.full, tab.value, accountsLabel.value, asOf.value], () => fit(), {flush: 'post'})
+document.fonts?.ready.then(() => fit())
+onBeforeUnmount(() => resize.disconnect())
 
 // Смена токена из настроек или полосы «токен не принят»: тот же экран ввода, с «Отменой».
 const changingToken = ref(false)
@@ -111,7 +146,7 @@ function refresh() {
     <button type="button" @click="changeToken">Ввести новый токен</button>
   </div>
   <!-- Шапка — полоса под кнопками окна macOS: окно тянется за её фон, кнопки и списки таскать нельзя. -->
-  <header class="header" :inert="covered">
+  <header ref="header" class="header" :class="{'no-name': squeeze >= 3}" :inert="covered">
     <div class="cell brand">
       <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
         <circle cx="15" cy="12" r="6.5" fill="var(--me)" />
@@ -132,12 +167,12 @@ function refresh() {
     </div>
 
     <div v-show="tab === 'Обзор'" class="cell control">
-      <PeriodSwitch v-model="period" :asOf="asOf" />
+      <PeriodSwitch v-model="period" :asOf="asOf" :short="squeeze >= 2" />
     </div>
 
     <div class="cell control">
-      <span class="as-of" v-tip="syncStatus?.syncedAt ? `Последнее обновление ${dateTime(syncStatus.syncedAt)}` : undefined">
-        <span class="date" aria-live="polite">{{ updated }}</span>
+      <span class="as-of" v-tip="updatedTip">
+        <span class="date" aria-live="polite">{{ updatedText }}</span>
         <span v-if="syncStatus?.result === 'offline'" class="offline muted" v-tip="`${offlineText} Показаны данные из базы.`">нет связи</span>
         <span v-else-if="syncStatus?.result === 'certificate'" class="offline muted" v-tip="`${certificateText} Показаны данные из базы.`">ошибка сертификата</span>
       </span>
@@ -191,7 +226,7 @@ function refresh() {
 /* Ячейки шапки разделены линией в 1px: фон шапки — цвет линии, у ячеек — фон блока. */
 .header {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: stretch;
   gap: 1px;
   background: var(--line);
@@ -200,6 +235,7 @@ function refresh() {
 }
 .cell {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   min-height: 52px;
   background: var(--panel);
@@ -212,6 +248,9 @@ function refresh() {
   gap: 10px;
   padding: 0 18px 0 84px;
 }
+.no-name .name {
+  display: none;
+}
 .name {
   font-family: var(--cond);
   font-weight: 700;
@@ -221,6 +260,7 @@ function refresh() {
 }
 .tabs button {
   height: 100%;
+  white-space: nowrap;
   padding: 0 16px;
   border: 0;
   border-bottom: 2px solid transparent;
@@ -236,6 +276,7 @@ function refresh() {
 }
 .spacer {
   flex: 1 1 0;
+  min-width: 0;
 }
 .control {
   gap: 12px;

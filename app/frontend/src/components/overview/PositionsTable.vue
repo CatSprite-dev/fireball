@@ -11,7 +11,7 @@ import {positionHelp} from '../../help'
 import {vTip} from '../../tip'
 
 // selected — ключ бумаги, чья карточка открыта: её строка подсвечена. Клик по строке бумаги (акции,
-// облигации, фонда) — select; table — таблица после каждого ответа, из неё карточка берёт цифры строки.
+// облигации, фонда) — select (открыть или закрыть решает OverviewPage); table — таблица после каждого ответа, из неё карточка берёт цифры строки.
 const props = defineProps<{accountIDs: string[] | null; period: string; selected: string}>()
 const emit = defineEmits<{select: [key: string]; table: [table: PositionTable | null]}>()
 
@@ -123,7 +123,7 @@ const securityKinds = ['share', 'bond', 'etf']
 function hasCard(p: Position): boolean {
   return securityKinds.includes(p.kind)
 }
-// Клик открывает карточку; если мышью выделили текст в строке, это выделение, а не клик.
+// Клик открывает или закрывает карточку; если мышью выделили текст в строке, это выделение, а не клик.
 function openCard(p: Position) {
   if (hasCard(p) && (document.getSelection()?.isCollapsed ?? true)) emit('select', p.key)
 }

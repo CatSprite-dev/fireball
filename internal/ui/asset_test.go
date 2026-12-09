@@ -38,6 +38,7 @@ func TestAsset(t *testing.T) {
 		}
 		if nkd != "" {
 			e.AccruedInterest = money.Money{Amount: dec(nkd), Currency: "RUB"}
+			e.BaseAccruedInterest = e.AccruedInterest
 		}
 		return e
 	}
@@ -159,3 +160,48 @@ func TestAsset(t *testing.T) {
 		t.Error("unknown key: want error")
 	}
 }
+
+// Облигация за доллары в операциях карточки: цена и НКД в рублях по курсу дня сделки.
+// Цифры те же, что в ledger.TestApplyBaseBondAccruedInterest: покупка 10 шт. за 1000 $ + НКД 10 $
+// по 80 ₽, продажа 4 шт. за 400 $ + НКД 20 $ по 90 ₽.
+func TestAssetOperationsForeignBond(t *testing.T) {
+	buyDay := time.Date(2026, time.March, 2, 12, 0, 0, 0, time.UTC)
+	sellDay := time.Date(2026, time.April, 1, 12, 0, 0, 0, time.UTC)
+	rates := map[time.Time]decimal.Decimal{buyDay: decimal.NewFromInt(80), sellDay: decimal.NewFromInt(90)}
+	usd := func(s string) money.Money { return money.Money{Amount: decimal.RequireFromString(s), Currency: "USD"} }
+	trade := func(kind ledger.OperationKind, day time.Time, amount, nkd, qty string) ledger.Event {
+		return ledger.Event{
+			AccountID: "acc", Date: day, OperationKind: kind, AssetUID: "ub", InstrumentUID: "ub-uid",
+			InstrumentKind: ledger.InstrumentBond, Quantity: decimal.RequireFromString(qty),
+			Amount: usd(amount), AccruedInterest: usd(nkd),
+		}
+	}
+	events := []ledger.Event{
+		trade(ledger.KindBuy, buyDay, "-1010", "10", "10"),
+		trade(ledger.KindSell, sellDay, "420", "20", "4"),
+	}
+	if err := ledger.ApplyBase(events, convFunc(func(m money.Money, d time.Time) (money.Money, error) {
+		return money.Money{Amount: m.Amount.Mul(rates[d]), Currency: "RUB"}, nil
+	})); err != nil {
+		t.Fatal(err)
+	}
+	p := &load.Portfolio{
+		Accounts: []load.Account{{Account: tinvest.Account{ID: "acc", Name: "Брокерский"}}},
+		Events:   events,
+	}
+	d := data(p, &load.Market{}, nil, time.Date(2026, time.April, 2, 0, 0, 0, 0, time.UTC))
+
+	got := assetOperations(d, []string{"acc"}, "ub", time.Date(2026, time.March, 1, 0, 0, 0, 0, time.UTC))
+	// продажа: (37 800 − 1 800) / 4 = 9 000 за штуку; покупка: (80 800 − 800) / 10 = 8 000.
+	want := []AssetOperation{
+		{Date: "2026-04-01", Kind: "sell", Account: "Брокерский", Quantity: "4", Price: "9000.00", NKD: "1800.00", Amount: "37800.00"},
+		{Date: "2026-03-02", Kind: "buy", Account: "Брокерский", Quantity: "10", Price: "8000.00", NKD: "800.00", Amount: "-80800.00"},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("operations:\n got  %+v\n want %+v", got, want)
+	}
+}
+
+type convFunc func(money.Money, time.Time) (money.Money, error)
+
+func (f convFunc) ToBase(m money.Money, d time.Time) (money.Money, error) { return f(m, d) }

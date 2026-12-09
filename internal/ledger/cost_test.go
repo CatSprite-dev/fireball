@@ -60,6 +60,7 @@ func TestCostBondAmortizationAndRedemption(t *testing.T) {
 	// 10 облигаций за 9800 + НКД 50: в стоимость идёт цена без НКД, 9800.
 	buy := ev("buy", "", KindBuy, "bond", "-9850", "10")
 	buy.AccruedInterest = money.Money{Amount: decimal.RequireFromString("50"), Currency: "RUB"}
+	buy.BaseAccruedInterest = buy.AccruedInterest
 	events := []Event{
 		buy,
 		// вернули 3000 номинала: стоимость остатка 9800 − 3000 = 6800, количество то же.

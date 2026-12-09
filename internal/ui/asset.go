@@ -116,7 +116,7 @@ func assetOperations(d *load.Data, accountIDs []string, key string, from time.Ti
 			Account: names[e.AccountID],
 			Amount:  e.BaseAmount.Amount.StringFixed(2),
 		}
-		nkd := e.AccruedInterest.Amount
+		nkd := e.BaseAccruedInterest.Amount
 		clean := e.BaseAmount.Amount.Sub(nkd)
 		if e.OperationKind == ledger.KindBuy {
 			clean = e.BaseAmount.Amount.Add(nkd).Neg()
