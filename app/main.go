@@ -8,9 +8,11 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"sync"
 
 	"github.com/joho/godotenv"
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"github.com/CatSprite-dev/fireball/v2/internal/keychain"
 	"github.com/CatSprite-dev/fireball/v2/internal/load"
@@ -111,12 +113,15 @@ func run(logger, wailsLogger *slog.Logger, dbPath, logDir string) error {
 		},
 	})
 
-	app.Window.NewWithOptions(application.WebviewWindowOptions{
+	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title: "Fireball Outcome",
 		// Высота — чтобы экран ввода токена (шапка, инструкция, поле, кнопка) помещался без прокрутки.
 		Width:  1200,
 		Height: 860,
-		Mac: application.MacWindow{
+		// При запуске окно развёрнуто на рабочую область (Windows maximise), не во весь экран;
+		// 1200×860 — размер, когда его вернут из развёрнутого.
+		StartState: application.WindowStateMaximised,
+		Mac:application.MacWindow{
 			InvisibleTitleBarHeight: 50,
 			Backdrop:                application.MacBackdropTranslucent,
 			TitleBar:                application.MacTitleBarHiddenInset,
@@ -132,6 +137,14 @@ func run(logger, wailsLogger *slog.Logger, dbPath, logDir string) error {
 		},
 		BackgroundColour: application.NewRGB(windowBg.r, windowBg.g, windowBg.b),
 		URL:              "/",
+	})
+
+	// На macOS Wails v3.0.0 применяет StartState (zoom) сразу после создания окна, до показа: оно
+	// показывается позже, после загрузки страницы, и остаётся 1200×860. Разворачиваем, когда окно
+	// впервые стало активным; уже развёрнутое Maximise не трогает.
+	var maximise sync.Once
+	window.OnWindowEvent(events.Mac.WindowDidBecomeKey, func(*application.WindowEvent) {
+		maximise.Do(func() { window.Maximise() })
 	})
 
 	if err := app.Run(); err != nil {

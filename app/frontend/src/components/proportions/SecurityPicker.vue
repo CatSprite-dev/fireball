@@ -169,8 +169,6 @@ onBeforeUnmount(unlisten)
   font: inherit;
   font-size: 14px;
   outline: none;
-  -webkit-user-select: text;
-  user-select: text;
 }
 .field:focus {
   border-color: var(--fg);

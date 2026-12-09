@@ -297,8 +297,6 @@ const stale = computed(() => changed.value || (moneyMode.value === 'custom' && a
   font-size: 15px;
   text-align: right;
   outline: none;
-  -webkit-user-select: text;
-  user-select: text;
 }
 .amount:focus {
   border-color: var(--fg);

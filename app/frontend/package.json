@@ -7,6 +7,7 @@
     "dev": "vite",
     "build:dev": "vue-tsc && vite build --minify false --mode development",
     "build": "vue-tsc && vite build --mode production",
+    "check": "node scripts/check-asset-chart.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

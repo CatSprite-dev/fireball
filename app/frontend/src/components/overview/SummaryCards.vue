@@ -3,6 +3,7 @@ import {computed} from 'vue'
 import type {Overview} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
 import HelpMark from '../HelpMark.vue'
 import {day, rub, signedRub, tone} from '../../format'
+import {positionHelp} from '../../help'
 
 // Сводку загружает страница: «Вложено» нужно и панели справа.
 const props = defineProps<{overview: Overview | null; error: string; period: string}>()
@@ -21,9 +22,9 @@ const parts = computed(() => {
   const o = props.overview
   if (!o) return []
   return [
-    {key: 'realized', title: 'Зафиксированная', value: o.realized, help: 'Продажи, погашения, комиссии и вариационная маржа: то, что уже не зависит от цены'},
-    {key: 'paper', title: 'Бумажная', value: o.paper, help: 'Стоимость позиций минус их стоимость по средней цене. У облигаций в стоимость входит накопленный НКД'},
-    {key: 'income', title: 'Выплаты', value: o.income, help: 'Дивиденды и купоны за вычетом налогов на них. Сюда же входит НКД, уплаченный продавцу при покупке облигации'},
+    {key: 'realized', title: 'Зафиксированная', value: o.realized, help: positionHelp.realized},
+    {key: 'paper', title: 'Бумажная', value: o.paper, help: positionHelp.paper},
+    {key: 'income', title: 'Выплаты', value: o.income, help: positionHelp.income},
   ].map(p => ({...p, tone: tone(p.value)}))
 })
 </script>
@@ -31,9 +32,9 @@ const parts = computed(() => {
 <template>
   <p v-if="error" class="error">{{ error }}</p>
   <section class="summary" aria-label="Сводка">
-    <div class="card">
-      <span class="label">Стоимость <HelpMark text="Рыночная стоимость бумаг и денег на выбранных счетах; совпадает с брокером" /></span>
-      <span class="big">
+    <div class="card data">
+      <span class="label">Стоимость <HelpMark text="Сколько стоят бумаги и деньги на выбранных счетах сейчас." /></span>
+      <span class="big data">
         <template v-if="overview">{{ value.rubles }}<span class="muted">{{ value.kopecks }}</span></template>
         <template v-else>—</template>
         <span class="currency muted">₽</span>
@@ -41,19 +42,19 @@ const parts = computed(() => {
       <span class="note muted">на {{ day(overview?.asOf) }}</span>
     </div>
 
-    <div class="card">
-      <span class="label">Вложено <HelpMark :text="`Пополнения минус выводы ${during}`" /></span>
-      <span class="mid">{{ rub(overview?.invested) }}</span>
+    <div class="card data">
+      <span class="label">Вложено <HelpMark :text="`Сколько денег вы внесли и вывели ${during}.`" /></span>
+      <span class="mid data">{{ rub(overview?.invested) }}</span>
       <span class="note muted">{{ during }}, ₽</span>
     </div>
 
-    <div class="card">
-      <span class="label">Прибыль {{ during }}, ₽ <HelpMark text="Стоимость сегодня минус стоимость накануне периода минус вложено за период" /></span>
-      <span class="mid" :class="tone(overview?.profit)">{{ signedRub(overview?.profit) }}</span>
+    <div class="card data">
+      <span class="label">Прибыль {{ during }}, ₽ <HelpMark text="Сколько вы заработали за период: стоимость сейчас минус стоимость в начале периода и минус вложенное за период." /></span>
+      <span class="mid data" :class="tone(overview?.profit)">{{ signedRub(overview?.profit) }}</span>
       <div class="parts">
         <span v-for="p in parts" :key="p.key" class="part">
           <span class="muted">{{ p.title }} <HelpMark :text="p.help" /></span>
-          <span class="part-value" :class="p.tone">{{ signedRub(p.value) }}</span>
+          <span class="part-value data" :class="p.tone">{{ signedRub(p.value) }}</span>
         </span>
       </div>
     </div>
