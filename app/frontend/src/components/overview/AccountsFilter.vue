@@ -70,6 +70,15 @@ const summary = computed(() => {
   return plural(selected.value.length)
 })
 
+// Все подписи, которые может показать кнопка при этих счетах: невидимые, по самой длинной ширина
+// кнопки, чтобы смена выбора не меняла раскладку шапки. Название счёта шире 120px в ширину не идёт
+// и обрезается многоточием, полное в подсказке.
+const sizes = computed(() => {
+  const all = ['Загружаю…', 'Ошибка', 'Не выбраны', ...accounts.value.map(a => a.name)]
+  for (let n = 2; n <= accounts.value.length; n++) all.push(plural(n))
+  return all
+})
+
 watch(() => (accounts.value.length ? `${summary.value} из ${accounts.value.length}` : ''), text => emit('label', text), {immediate: true})
 </script>
 
@@ -77,7 +86,10 @@ watch(() => (accounts.value.length ? `${summary.value} из ${accounts.value.len
   <div ref="root" class="filter" @keydown.esc="open = false">
     <button type="button" class="toggle" aria-haspopup="true" :aria-expanded="open" v-tip="error || undefined" @click="open = !open">
       <span class="label">Счета</span>
-      <span class="summary">{{ summary }}</span>
+      <span class="summary-box">
+        <span v-for="(text, i) in sizes" :key="i" class="summary ghost" aria-hidden="true">{{ text }}</span>
+        <span class="summary current" v-tip.overflow="summary">{{ summary }}</span>
+      </span>
       <span v-if="accounts.length" class="count">из {{ accounts.length }}</span>
       <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true">
         <path d="M2.5 4.5l3.5 3.5 3.5-3.5" fill="none" stroke="var(--fg)" stroke-width="1.6" />
@@ -123,9 +135,25 @@ watch(() => (accounts.value.length ? `${summary.value} из ${accounts.value.len
   background: transparent;
   cursor: pointer;
 }
+.summary-box {
+  display: grid;
+  text-align: left;
+}
 .summary {
+  grid-area: 1 / 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-weight: 600;
   white-space: nowrap;
+}
+.ghost {
+  max-width: 120px;
+  visibility: hidden;
+}
+/* Ширину задают только невидимые подписи: текущая в неё вписывается. */
+.current {
+  width: 0;
+  min-width: 100%;
 }
 .count {
   font-family: var(--cond);

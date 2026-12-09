@@ -42,6 +42,10 @@ const positions = ref<PositionTable | null>(null)
 const assetRow = computed(() => positions.value?.positions?.find(p => p.key === assetKey.value) ?? null)
 // Таблица пришла, а строки бумаги в ней нет: на выбранных счетах её нет.
 const assetMissing = computed(() => positions.value !== null && assetRow.value === null)
+// Клик по строке открытой бумаги закрывает карточку, по другой бумаге открывает её.
+function selectAsset(key: string) {
+  assetKey.value = assetKey.value === key ? '' : key
+}
 
 // Левый край карточки — правая граница графика в блоке графика (сетка .chart-block): панель фиксированная,
 // поэтому край берётся из самой сетки, по размеру колонки графика, и обновляется при каждом её изменении.
@@ -142,7 +146,7 @@ request(() => [props.accountIDs, period.value, index.value], ([ids, p, i]) => Po
       />
     </section>
 
-    <PositionsTable :accountIDs="accountIDs" :period="period" :selected="assetKey" @select="assetKey = $event" @table="positions = $event" />
+    <PositionsTable :accountIDs="accountIDs" :period="period" :selected="assetKey" @select="selectAsset" @table="positions = $event" />
 
     <AssetPanel
       v-if="assetKey"
