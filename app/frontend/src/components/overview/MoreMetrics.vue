@@ -22,8 +22,8 @@ const taxesHelp = computed(() => {
   const base = 'Все налоги за период, возвраты и коррекции с плюсом'
   return p ? `${base}. С выплат (дивиденды, купоны): ${signedRub(p.incomeTaxes)} ₽, НДФЛ и прочие: ${signedRub(p.otherTaxes)} ₽` : base
 })
-// Просадка и Калмар — по росту портфеля (TWR) с накануне периода, до налогов. MWR и Калмар пустые
-// на отрезке короче года: тогда «—».
+// Просадка, Калмар и годовой TWR — по росту портфеля (TWR) с накануне периода, до налогов.
+// MWR, годовой TWR и Калмар пустые на отрезке короче года: тогда «—».
 const drawdownHelp = computed(() => {
   const base = 'Самое сильное падение портфеля: от лучшего момента до худшего дня после него. Считается до налогов.'
   const p = props.metrics
@@ -39,7 +39,7 @@ const calmarHelp = computed(() => {
     'Годовая доходность, делённая на максимальную просадку: сколько доходности приходится на каждый процент пережитого падения. ' +
     'Больше 1: хорошо; меньше 0,5: падения были тяжёлыми для такой доходности. Считается за периоды от года, до налогов.'
   const p = props.metrics
-  return p?.calmar ? `${base} ${signedPercent(p.calmarAnnual, ' %')} в год / ${rub(p.drawdown.replace('-', ''))} % просадки.` : base
+  return p?.calmar ? `${base} ${signedPercent(p.twrAnnual, ' %')} в год / ${rub(p.drawdown.replace('-', ''))} % просадки.` : base
 })
 const emit = defineEmits<{close: []}>()
 
@@ -74,10 +74,17 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
         <template v-if="overview">{{ range(overview.from, overview.asOf) }}</template><template v-if="overview && accountsLabel"> · </template>{{ accountsLabel }}
       </span>
     </div>
+
     <div class="metric">
       <span class="label">MWR, годовых <HelpMark text="Доходность на ваши реальные деньги с учётом сроков пополнений и выводов, в пересчёте на год. До налогов, как индекс MCFTR: удержанный налог считается выводом денег" /></span>
       <span class="number" :class="tone(metrics?.mwr)">{{ metrics?.mwr ? signedPercent(metrics.mwr) : '—' }}</span>
       <span class="note muted">на ваши деньги</span>
+    </div>
+
+    <div class="metric">
+      <span class="label">TWR, годовых <HelpMark text="Рост портфеля без влияния пополнений и выводов, в пересчёте на год: (1 + TWR за отрезок) в степени (1 / число лет) − 1. Считается за периоды от года, до налогов" /></span>
+      <span class="number" :class="tone(metrics?.twrAnnual)">{{ metrics?.twrAnnual ? signedPercent(metrics.twrAnnual) : '—' }}</span>
+      <span class="note muted">без пополнений и выводов</span>
     </div>
 
     <div class="metric">
