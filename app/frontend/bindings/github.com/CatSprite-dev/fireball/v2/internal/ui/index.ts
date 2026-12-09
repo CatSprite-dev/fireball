@@ -8,6 +8,8 @@ export {
 
 export type {
     Account,
+    Asset,
+    AssetOperation,
     Comparison,
     Found,
     GroupTotal,

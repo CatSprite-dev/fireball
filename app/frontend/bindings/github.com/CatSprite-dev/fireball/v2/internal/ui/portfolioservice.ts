@@ -23,6 +23,14 @@ export function Accounts(): $CancellablePromise<$models.Account[] | null> {
 }
 
 /**
+ * Asset — карточка бумаги key по счетам accountIDs за период period (как в Positions).
+ * Позиции с таким ключом на этих счетах нет — ошибка.
+ */
+export function Asset(accountIDs: string[] | null, period: string, key: string): $CancellablePromise<$models.Asset> {
+    return $Call.ByID(3206659406, accountIDs, period, key);
+}
+
+/**
  * Comparison — сравнение счетов accountIDs за период period с индексом index.
  * Индекса нет у брокера — ошибка; стоимость (Value) и показатели (Metrics) от этого не зависят.
  */

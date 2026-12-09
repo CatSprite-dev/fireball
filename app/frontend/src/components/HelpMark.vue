@@ -1,5 +1,7 @@
 <script setup lang="ts">
 // Значок подсказки у цифры. Свой блок вместо title: WebKit в окне Wails на macOS title не показывает.
+// Размер — в em от шрифта подписи, не выше её букв. «?» рисует ::before: сгенерированный текст не выделяется
+// и не копируется, поэтому при копировании «Бумажная ? −359,88» знака в тексте нет.
 // Блок в <body> с position: fixed, чтобы его не обрезали контейнеры с overflow.
 import {nextTick, onBeforeUnmount, ref} from 'vue'
 
@@ -57,8 +59,8 @@ onBeforeUnmount(hide)
     @focus="show"
     @blur="hide"
     @keydown.esc="hide"
-    >?</abbr
-  >
+    aria-label="Подсказка"
+  ></abbr>
   <Teleport to="body">
     <div v-if="open" :id="id" ref="tip" role="tooltip" class="tip" :style="style">{{ text }}</div>
   </Teleport>
@@ -66,12 +68,30 @@ onBeforeUnmount(hide)
 
 <style scoped>
 .help {
-  margin-left: 4px;
-  padding: 0 4px;
+  position: relative;
+  display: inline-block;
+  width: .75em;
+  height: .75em;
+  margin-left: .3em;
+  vertical-align: baseline;
   border: 1px solid var(--line);
   text-decoration: none;
-  letter-spacing: 0;
   cursor: help;
+  -webkit-user-select: none;
+  user-select: none;
+}
+/* Знак — поверх рамки, без строки внутри значка: низ значка стоит на базовой линии подписи. */
+.help::before {
+  content: '?';
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: .6em;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0;
 }
 .tip {
   position: fixed;

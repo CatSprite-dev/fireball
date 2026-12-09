@@ -9,18 +9,19 @@ import {day, range, rub, signedPercent, signedRub, tone} from '../../format'
 // Все — за выбранный период и выбранные счета, с первого дня периода; от индекса не зависят. Цифры считает Go.
 // Период здесь тот же, что в шапке (v-model:period): смена пересчитывает весь «Обзор», и панель тоже.
 // Даты периода — из сводки overview, accountsLabel — выбор счетов словами, как на кнопке «Счета».
-const props = defineProps<{metrics: Metrics | null; overview: Overview | null; accountsLabel: string}>()
+// stale — новые цифры после смены периода или счетов ещё грузятся: старые приглушены.
+const props = defineProps<{metrics: Metrics | null; overview: Overview | null; accountsLabel: string; stale?: boolean}>()
 const period = defineModel<string>('period', {required: true})
 
 const feesHelp = computed(() => {
   const p = props.metrics
-  const base = 'Все комиссии брокера за период, возвраты с плюсом'
-  return p ? `${base}. За сделки: ${signedRub(p.tradeFees)} ₽, без бумаги (обслуживание и прочее): ${signedRub(p.accountFees)} ₽` : base
+  const base = 'Все комиссии брокера за период.'
+  return p ? `${base} За сделки: ${signedRub(p.tradeFees)} ₽, без бумаги (обслуживание и прочее): ${signedRub(p.accountFees)} ₽.` : base
 })
 const taxesHelp = computed(() => {
   const p = props.metrics
-  const base = 'Все налоги за период, возвраты и коррекции с плюсом'
-  return p ? `${base}. С выплат (дивиденды, купоны): ${signedRub(p.incomeTaxes)} ₽, НДФЛ и прочие: ${signedRub(p.otherTaxes)} ₽` : base
+  const base = 'Все налоги за период. Возвраты и исправления с плюсом.'
+  return p ? `${base} С дивидендов: ${signedRub(p.incomeTaxes)} ₽, НДФЛ и прочие: ${signedRub(p.otherTaxes)} ₽.` : base
 })
 // Просадка, Калмар и годовой TWR — по росту портфеля (TWR) с накануне периода, до налогов.
 // MWR, годовой TWR и Калмар пустые на отрезке короче года: тогда «—».
@@ -36,8 +37,8 @@ const drawdownHelp = computed(() => {
 })
 const calmarHelp = computed(() => {
   const base =
-    'Годовая доходность, делённая на максимальную просадку: сколько доходности приходится на каждый процент пережитого падения. ' +
-    'Больше 1: хорошо; меньше 0,5: падения были тяжёлыми для такой доходности. Считается за периоды от года, до налогов.'
+    'Сколько годовой доходности приходится на каждый процент самого сильного падения. ' +
+    'Больше 1: хорошо, меньше 0,5: падения были тяжёлыми для такой доходности. Считается за периоды от года, до налогов.'
   const p = props.metrics
   return p?.calmar ? `${base} ${signedPercent(p.twrAnnual, ' %')} в год / ${rub(p.drawdown.replace('-', ''))} % просадки.` : base
 })
@@ -75,38 +76,38 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
       </span>
     </div>
 
-    <div class="metric">
-      <span class="label">MWR, годовых <HelpMark text="Доходность на ваши реальные деньги с учётом сроков пополнений и выводов, в пересчёте на год. До налогов, как индекс MCFTR: удержанный налог считается выводом денег" /></span>
-      <span class="number" :class="tone(metrics?.mwr)">{{ metrics?.mwr ? signedPercent(metrics.mwr) : '—' }}</span>
+    <div class="metric data" :class="{stale}">
+      <span class="label">MWR, годовых <HelpMark text="Доходность ваших денег в год с учётом того, когда вы пополняли и выводили. Считается за периоды от года. Удержанные налоги считаются выводом денег." /></span>
+      <span class="number data" :class="tone(metrics?.mwr)">{{ metrics?.mwr ? signedPercent(metrics.mwr) : '—' }}</span>
       <span class="note muted">на ваши деньги</span>
     </div>
 
-    <div class="metric">
-      <span class="label">TWR, годовых <HelpMark text="Рост портфеля без влияния пополнений и выводов, в пересчёте на год: (1 + TWR за отрезок) в степени (1 / число лет) − 1. Считается за периоды от года, до налогов" /></span>
-      <span class="number" :class="tone(metrics?.twrAnnual)">{{ metrics?.twrAnnual ? signedPercent(metrics.twrAnnual) : '—' }}</span>
+    <div class="metric data" :class="{stale}">
+      <span class="label">TWR, годовых <HelpMark text="Рост портфеля в пересчёте на год без влияния пополнений и выводов. Считается за периоды от года, до налогов." /></span>
+      <span class="number data" :class="tone(metrics?.twrAnnual)">{{ metrics?.twrAnnual ? signedPercent(metrics.twrAnnual) : '—' }}</span>
       <span class="note muted">без пополнений и выводов</span>
     </div>
 
-    <div class="metric">
+    <div class="metric data" :class="{stale}">
       <span class="label">Комиссии <HelpMark :text="feesHelp" /></span>
-      <span class="number">{{ metrics ? `${signedRub(metrics.fees)} ₽` : '—' }}</span>
+      <span class="number data">{{ metrics ? `${signedRub(metrics.fees)} ₽` : '—' }}</span>
     </div>
 
-    <div class="metric">
+    <div class="metric data" :class="{stale}">
       <span class="label">Налоги <HelpMark :text="taxesHelp" /></span>
-      <span class="number">{{ metrics ? `${signedRub(metrics.taxes)} ₽` : '—' }}</span>
+      <span class="number data">{{ metrics ? `${signedRub(metrics.taxes)} ₽` : '—' }}</span>
     </div>
 
-    <div class="metric">
+    <div class="metric data" :class="{stale}">
       <span class="label">Макс. просадка <HelpMark :text="drawdownHelp" /></span>
-      <span class="number" :class="tone(metrics?.drawdown)">{{ signedPercent(metrics?.drawdown) }}</span>
+      <span class="number data" :class="tone(metrics?.drawdown)">{{ signedPercent(metrics?.drawdown) }}</span>
       <span v-if="metrics?.drawdownTrough" class="note muted">{{ day(metrics.drawdownTrough) }}</span>
       <span v-else-if="metrics" class="note muted">Падений не было</span>
     </div>
 
-    <div class="metric">
+    <div class="metric data" :class="{stale}">
       <span class="label">Коэффициент Калмара <HelpMark :text="calmarHelp" /></span>
-      <span class="number">{{ metrics?.calmar ? rub(metrics.calmar) : '—' }}</span>
+      <span class="number data">{{ metrics?.calmar ? rub(metrics.calmar) : '—' }}</span>
     </div>
   </aside>
 </template>

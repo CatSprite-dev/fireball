@@ -7,8 +7,12 @@ import SecurityAvatar from '../SecurityAvatar.vue'
 import {rub, signedPercent, signedRub, tone} from '../../format'
 import {currencySign} from '../../currency'
 import {dataVersion, errorText} from '../../data'
+import {positionHelp} from '../../help'
 
-const props = defineProps<{accountIDs: string[] | null; period: string}>()
+// selected — ключ бумаги, чья карточка открыта: её строка подсвечена. Клик по строке бумаги (акции,
+// облигации, фонда) — select; table — таблица после каждого ответа, из неё карточка берёт цифры строки.
+const props = defineProps<{accountIDs: string[] | null; period: string; selected: string}>()
+const emit = defineEmits<{select: [key: string]; table: [table: PositionTable | null]}>()
 
 type ColumnKey = 'ticker' | 'quantity' | 'value' | 'invested' | 'paper' | 'realized' | 'income' | 'profit' | 'roi' | 'twr' | 'share'
 type TotalKey = 'value' | 'invested' | 'paper' | 'realized' | 'income' | 'profit' | 'roi' | 'twr'
@@ -31,17 +35,17 @@ type Column = {
 // Все колонки по порядку, одно место: новая колонка добавляется сюда строкой.
 // «Бумага» видна всегда, в выборе колонок её нет.
 const columns: Column[] = [
-  {key: 'ticker', title: 'Бумага', tip: 'Тикер и название'},
-  {key: 'quantity', title: 'Кол-во', tip: 'Количество на сегодня', format: 'count', muted: 'always'},
-  {key: 'value', title: 'Стоимость, ₽', tip: 'Рыночная стоимость сегодня', format: 'money', on: true, total: true, strong: true},
-  {key: 'invested', title: 'Вложено, ₽', tip: 'Стоимость остатка по средней цене', format: 'money', total: true, muted: 'always'},
-  {key: 'paper', title: 'Бумажная, ₽', tip: 'Бумажная: изменение за период по тому, что держите сейчас', format: 'signed', total: true},
-  {key: 'realized', title: 'Зафиксировано, ₽', tip: 'Зафиксировано: продажи, погашения, комиссии и вариационная маржа, то, что уже не зависит от цены', format: 'signed', total: true},
-  {key: 'income', title: 'Выплаты, ₽', tip: 'Дивиденды и купоны за период за вычетом налогов на них', format: 'money', on: true, total: true, muted: 'zero'},
-  {key: 'profit', title: 'Прибыль, ₽', tip: 'Бумажная + зафиксировано + выплаты за период', format: 'signed', on: true, total: true, strong: true},
-  {key: 'roi', title: 'ROI', tip: 'Прибыль за период / (стоимость на начало периода + покупки за период)', format: 'percent', total: true},
-  {key: 'twr', title: 'TWR', tip: 'Как росла бумага, пока была у вас, без учёта того, когда вы докупали и продавали', format: 'percent', total: true},
-  {key: 'share', title: 'Доля', tip: 'Доля в стоимости выбранных счетов', format: 'share'},
+  {key: 'ticker', title: 'Бумага', tip: positionHelp.ticker},
+  {key: 'quantity', title: 'Кол-во', tip: positionHelp.quantity, format: 'count', muted: 'always'},
+  {key: 'value', title: 'Стоимость, ₽', tip: positionHelp.value, format: 'money', on: true, total: true, strong: true},
+  {key: 'invested', title: 'Вложено, ₽', tip: positionHelp.invested, format: 'money', total: true, muted: 'always'},
+  {key: 'paper', title: 'Бумажная, ₽', tip: positionHelp.paper, format: 'signed', total: true},
+  {key: 'realized', title: 'Зафиксировано, ₽', tip: positionHelp.realized, format: 'signed', total: true},
+  {key: 'income', title: 'Выплаты, ₽', tip: positionHelp.income, format: 'money', on: true, total: true, muted: 'zero'},
+  {key: 'profit', title: 'Прибыль, ₽', tip: positionHelp.profit, format: 'signed', on: true, total: true, strong: true},
+  {key: 'roi', title: 'ROI', tip: positionHelp.roi, format: 'percent', total: true},
+  {key: 'twr', title: 'TWR', tip: positionHelp.twr, format: 'percent', total: true},
+  {key: 'share', title: 'Доля', tip: positionHelp.share, format: 'share'},
 ]
 const optional = columns.filter(c => c.key !== 'ticker')
 
@@ -98,6 +102,20 @@ const noGroups = ref(false)
 
 const table = ref<PositionTable | null>(null)
 const error = ref('')
+// Идёт запрос после смены счетов или периода: старая таблица остаётся на месте приглушённой (stale),
+// строки, группы, сортировка и прокрутка не сбрасываются; новые строки подменяются на месте.
+const loading = ref(false)
+watch(table, t => emit('table', t))
+
+// Карточка есть только у акций, облигаций и фондов.
+const securityKinds = ['share', 'bond', 'etf']
+function hasCard(p: Position): boolean {
+  return securityKinds.includes(p.kind)
+}
+// Клик открывает карточку; если мышью выделили текст в строке, это выделение, а не клик.
+function openCard(p: Position) {
+  if (hasCard(p) && (document.getSelection()?.isCollapsed ?? true)) emit('select', p.key)
+}
 
 // Ответы могут прийти не по порядку, если выбор меняют быстро: показываем только последний запрос.
 let request = 0
@@ -105,14 +123,16 @@ let request = 0
 watch([() => props.accountIDs, () => props.period, dataVersion], async ([ids, period], old) => {
   if (ids === null || dataVersion.value === 0) return
   const current = ++request
-  // Пока Go обновляет данные, таблица показывает старые строки: сброс — только при смене счетов или периода.
-  if (!old || ids !== old[0] || period !== old[1]) table.value = null
+  // При обновлении данных Go старые строки видны как есть, при смене счетов или периода — приглушённые.
+  loading.value = !old || ids !== old[0] || period !== old[1]
   error.value = ''
   try {
     const result = await PortfolioService.Positions(ids, period)
     if (current === request) table.value = result
   } catch (e) {
     if (current === request) error.value = errorText(e)
+  } finally {
+    if (current === request) loading.value = false
   }
 }, {immediate: true})
 
@@ -241,8 +261,7 @@ function spans(filled: ColumnKey[]): Span[] {
 }
 
 const unexplainedHelp =
-  'Брокер не отдаёт через API некоторые операции (например, налог при закрытии ИИС). ' +
-  'Разница в деньгах на счёте вычитается, чтобы цифры сходились с брокером'
+  'Брокер иногда не отдаёт через API некоторые операции. Разница в деньгах на счёте вычитается.'
 
 // «1 бумага», «3 бумаги», «73 бумаги», «11 бумаг».
 function papers(n: number): string {
@@ -295,7 +314,7 @@ function shareWidth(s: string): string {
     <p v-if="error" class="message error">{{ error }}</p>
     <p v-else-if="!table" class="message muted">Загружаю…</p>
 
-    <div v-else class="scroll">
+    <div v-else class="scroll" :class="{stale: loading}">
       <table>
         <thead>
           <tr>
@@ -320,7 +339,14 @@ function shareWidth(s: string): string {
             </template>
           </tr>
           <template v-if="noGroups || open[g.kind]">
-            <tr v-for="p in g.rows" :key="p.key" :class="{closed: p.closed}">
+            <tr
+              v-for="p in g.rows"
+              :key="p.key"
+              :class="{closed: p.closed, card: hasCard(p), selected: p.key === selected}"
+              :tabindex="hasCard(p) ? 0 : undefined"
+              @click="openCard(p)"
+              @keydown.enter="hasCard(p) && emit('select', p.key)"
+            >
               <template v-for="c in shown" :key="c.key">
                 <td v-if="c.key === 'ticker'" class="security">
                   <SecurityAvatar
@@ -569,6 +595,18 @@ thead th {
 }
 .closed {
   opacity: 0.6;
+}
+.card {
+  cursor: pointer;
+}
+.card:hover td {
+  background: var(--sub);
+}
+.selected td, .selected:hover td {
+  background: var(--dim);
+}
+.selected td:first-child {
+  box-shadow: inset 3px 0 0 var(--me);
 }
 .share {
   display: inline-flex;

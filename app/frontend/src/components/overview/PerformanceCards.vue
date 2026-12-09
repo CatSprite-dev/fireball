@@ -42,9 +42,9 @@ const block = computed<Block>(() => {
         from,
         unit: 'в %',
         rows: [
-          {label: 'Портфель, TWR', sub: `с ${day(from)}`, value: signedPercent(last(c?.twr)?.value), color: 'me', square: 'me', help: 'Рост портфеля без влияния пополнений и выводов, с начала графика. До налогов, как индекс MCFTR: удержанный налог считается выводом денег'},
-          {label: i.label, sub: `с ${day(from)}`, value: signedPercent(last(c?.index)?.value), color: 'bench', square: 'bench', help: `Рост ${i.of} за тот же отрезок`},
-          {label: 'Против индекса', sub: 'портфель − индекс', value: signedPercent(c?.vsIndex, ' п.п.'), color: tone(c?.vsIndex), square: 'empty', help: 'TWR минус рост индекса за тот же отрезок, процентные пункты'},
+          {label: 'Портфель, TWR', sub: `с ${day(from)}`, value: signedPercent(last(c?.twr)?.value), color: 'me', square: 'me', help: 'Насколько вырос портфель с начала графика без влияния пополнений и выводов. Удержанные налоги считаются выводом денег.'},
+          {label: i.label, sub: `с ${day(from)}`, value: signedPercent(last(c?.index)?.value), color: 'bench', square: 'bench', help: `Насколько вырос ${i.of} за то же время.`},
+          {label: 'Против индекса', sub: 'портфель − индекс', value: signedPercent(c?.vsIndex, ' п.п.'), color: tone(c?.vsIndex), square: 'empty', help: 'На сколько процентных пунктов портфель обогнал индекс или отстал от него.'},
         ],
       }
     }
@@ -55,9 +55,9 @@ const block = computed<Block>(() => {
         from: first(c?.shadowTrades.actual)?.date,
         unit: 'в рублях',
         rows: [
-          {label: 'Бумаги', sub: `стоимость на ${day(last(c?.shadowTrades.actual)?.date)}`, value: rub(last(c?.shadowTrades.actual)?.value), color: 'me', square: 'me', help: 'Стоимость акций, облигаций и фондов на последнюю дату'},
-          {label: `Призрак ${i.in}`, sub: 'те же сделки в индексе', value: rub(last(c?.shadowTrades.shadow)?.value), color: 'bench', square: 'bench', help: `Те же покупки и продажи, как если бы деньги шли ${i.in}`},
-          {label: 'Дельта', sub: ahead, value: signedRub(diff), color: tone(diff), square: 'empty', help: 'Бумаги минус призрак на последнюю дату'},
+          {label: 'Бумаги', sub: `стоимость на ${day(last(c?.shadowTrades.actual)?.date)}`, value: rub(last(c?.shadowTrades.actual)?.value), color: 'me', square: 'me', help: 'Сколько стоят ваши акции, облигации и фонды на последнюю дату.'},
+          {label: `Призрак ${i.in}`, sub: 'те же сделки в индексе', value: rub(last(c?.shadowTrades.shadow)?.value), color: 'bench', square: 'bench', help: `Сколько стоили бы бумаги, если бы те же покупки и продажи шли ${i.in}.`},
+          {label: 'Дельта', sub: ahead, value: signedRub(diff), color: tone(diff), square: 'empty', help: 'Насколько ваши бумаги дороже или дешевле призрака.'},
         ],
       }
     }
@@ -66,9 +66,9 @@ const block = computed<Block>(() => {
         from: first(c?.shadowDeposits.actual)?.date,
         unit: 'в рублях',
         rows: [
-          {label: 'Портфель', sub: `стоимость на ${day(last(c?.shadowDeposits.actual)?.date)}`, value: rub(last(c?.shadowDeposits.actual)?.value), color: 'me', square: 'me', help: 'Стоимость выбранных счетов на последнюю дату'},
-          {label: 'Призрак пополнений', sub: 'все пополнения сразу в индекс', value: rub(last(c?.shadowDeposits.shadow)?.value), color: 'bench', square: 'bench', help: `Те же пополнения и выводы, вложенные ${i.in}`},
-          {label: 'Дельта', sub: 'портфель − призрак', value: signedRub(c?.shadowDeposits.diff), color: tone(c?.shadowDeposits.diff), square: 'empty', help: 'Портфель минус призрак на последнюю дату'},
+          {label: 'Портфель', sub: `стоимость на ${day(last(c?.shadowDeposits.actual)?.date)}`, value: rub(last(c?.shadowDeposits.actual)?.value), color: 'me', square: 'me', help: 'Стоимость выбранных счетов на последнюю дату.'},
+          {label: 'Призрак пополнений', sub: 'все пополнения сразу в индекс', value: rub(last(c?.shadowDeposits.shadow)?.value), color: 'bench', square: 'bench', help: `Сколько было бы, если бы все пополнения и выводы сразу шли ${i.in}.`},
+          {label: 'Дельта', sub: 'портфель − призрак', value: signedRub(c?.shadowDeposits.diff), color: tone(c?.shadowDeposits.diff), square: 'empty', help: 'Насколько портфель больше или меньше призрака.'},
         ],
       }
     case 'value':
@@ -76,9 +76,9 @@ const block = computed<Block>(() => {
         from: first(v?.points)?.date,
         unit: 'в рублях',
         rows: [
-          {label: 'На начало периода', sub: `на ${day(v?.startDate)}`, value: rub(v?.start), color: 'fg', square: 'me', help: 'Стоимость накануне первого дня периода, как в карточке «Прибыль»: начало + пополнения − выводы + прибыль = конец'},
-          {label: 'Пополнения − выводы', sub: 'за период', value: rub(props.overview?.invested), color: 'fg', square: 'dashed', help: 'За период, то же, что «Вложено» в сводке'},
-          {label: 'На конец периода', sub: `на ${day(last(v?.points)?.date)}`, value: rub(last(v?.points)?.value), color: 'fg', square: 'me', help: 'Стоимость на последнюю дату'},
+          {label: 'На начало периода', sub: `на ${day(v?.startDate)}`, value: rub(v?.start), color: 'fg', square: 'me', help: 'Стоимость счетов накануне первого дня периода.'},
+          {label: 'Пополнения − выводы', sub: 'за период', value: rub(props.overview?.invested), color: 'fg', square: 'dashed', help: 'То же, что «Вложено» в сводке.'},
+          {label: 'На конец периода', sub: `на ${day(last(v?.points)?.date)}`, value: rub(last(v?.points)?.value), color: 'fg', square: 'me', help: 'Стоимость счетов на последнюю дату.'},
         ],
       }
   }
@@ -100,14 +100,14 @@ const error = computed(() => (props.mode === 'value' ? props.valueError : props.
 
     <p v-if="error" class="row error">{{ error }}</p>
 
-    <div v-for="(r, n) in block.rows" :key="n" class="row value-row">
+    <div v-for="(r, n) in block.rows" :key="n" class="row value-row data">
       <span class="caption">
         <span class="label title">
           <span :class="['square', r.square]" aria-hidden="true"></span>{{ r.label }}<HelpMark :text="r.help" />
         </span>
         <span class="sub muted">{{ r.sub }}</span>
       </span>
-      <span :class="['number', r.color]">{{ r.value }}</span>
+      <span :class="['number', 'data', r.color]">{{ r.value }}</span>
     </div>
 
     <p v-if="mode !== 'value'" class="row muted">{{ indexInfo(index).note }}</p>

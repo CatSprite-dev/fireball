@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {computed, ref} from 'vue'
 import type {Found, ProportionRow, Proportions} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
+import HelpMark from '../HelpMark.vue'
 import SecurityAvatar from '../SecurityAvatar.vue'
 import SecurityPicker from './SecurityPicker.vue'
 import {currencyHint, currencySign} from '../../currency'
@@ -13,6 +14,12 @@ import {rowID, type TargetRow} from './targetRow'
 // «Сейчас» и «После» — доли от всего счёта; «Цель» — как задано в целях.
 // stale — цели или деньги уже поменялись, а план ещё прежний: его цифры видны бледнее.
 // failed — пересчитать после сохранения целей не удалось: текст вместо «Пересчитываю…».
+const plansHelp =
+  'Добавьте бумаги и задайте, какую долю счёта должна занимать каждая, всего 100 %. ' +
+  'Fireball посчитает, сколько лотов купить на свободные деньги или на вашу сумму, чтобы приблизиться к этим долям. ' +
+  'С галочкой «Разрешить продажи» план предложит и продать часть бумаг, доля которых выше цели. ' +
+  'Заявки Fireball не выставляет, сделки вы совершаете сами в приложении брокера.'
+
 const props = defineProps<{
   accountID: string
   rows: TargetRow[]
@@ -109,7 +116,7 @@ function percent(s: string): string {
 <template>
   <section class="table-block" aria-label="Цели и план">
     <div class="head">
-      <h2 class="label">Цели и план · {{ rows.length }}</h2>
+      <h2 class="label">Цели и план · {{ rows.length }} <HelpMark :text="plansHelp" /></h2>
       <span v-if="stale" class="muted">Пересчитываю…</span>
       <span v-else-if="failed" class="error" role="alert">{{ failed }}</span>
     </div>
@@ -352,8 +359,6 @@ td {
   font-size: 15px;
   text-align: right;
   outline: none;
-  -webkit-user-select: text;
-  user-select: text;
 }
 .weight:focus {
   border-color: var(--fg);
