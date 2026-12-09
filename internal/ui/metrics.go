@@ -36,8 +36,8 @@ type Metrics struct {
 	// Коэффициент Калмара: годовой TWR / |макс. просадка|, по тому же ряду, что просадка, но годовой рост —
 	// по дням с первой операции выбранных счетов, если она позже начала периода (activeFrom).
 	// Пусто, если таких дней меньше года (minAnnualDays) или просадки не было.
-	Calmar       string `json:"calmar"`       // "0.32"
-	CalmarAnnual string `json:"calmarAnnual"` // годовой TWR, %: "10.00"
+	Calmar    string `json:"calmar"`    // "0.32"
+	TWRAnnual string `json:"twrAnnual"` // годовой TWR, %: "10.00"; пусто на отрезке короче года
 }
 
 // Metrics — показатели счетов accountIDs за период period: "1m", "3m", "6m", "12m", "5y" или "all" —
@@ -95,13 +95,17 @@ func indicators(d *load.Data, base string, accountIDs []string, period string) (
 	if activeFrom(events, before).Before(from) {
 		start = before
 	}
-	if c, ok := metrics.CalmarRatio(since(growth, start)); annual && ok {
-		result.Calmar, result.CalmarAnnual = c.Ratio.StringFixed(2), c.Annual.Mul(decimal.NewFromInt(100)).StringFixed(2)
+	yearly := since(growth, start)
+	if a, ok := metrics.AnnualGrowth(yearly); annual && ok {
+		result.TWRAnnual = a.Mul(decimal.NewFromInt(100)).StringFixed(2)
+	}
+	if c, ok := metrics.CalmarRatio(yearly); annual && ok {
+		result.Calmar = c.Ratio.StringFixed(2)
 	}
 	return result, nil
 }
 
-// minAnnualDays — короче скольких дней отрезок не переводится в годовые (MWR, Калмар).
+// minAnnualDays — короче скольких дней отрезок не переводится в годовые (MWR, годовой TWR, Калмар).
 const minAnnualDays = 365
 
 // periodStart — первый день периода. Для "all" — день первой операции; нет операций — сегодня.

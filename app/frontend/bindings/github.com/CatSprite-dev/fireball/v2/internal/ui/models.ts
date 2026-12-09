@@ -199,9 +199,9 @@ export interface Metrics {
     "calmar": string;
 
     /**
-     * годовой TWR, %: "10.00"
+     * годовой TWR, %: "10.00"; пусто на отрезке короче года
      */
-    "calmarAnnual": string;
+    "twrAnnual": string;
 }
 
 /**

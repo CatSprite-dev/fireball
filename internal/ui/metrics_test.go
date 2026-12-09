@@ -63,7 +63,8 @@ func TestMetricsAndComparison(t *testing.T) {
 		// комиссий и налогов нет; TWR только рос — просадки нет.
 		Fees: "0.00", TradeFees: "0.00", AccountFees: "0.00",
 		Taxes: "0.00", IncomeTaxes: "0.00", OtherTaxes: "0.00",
-		Drawdown: "0.00",
+		Drawdown:  "0.00",
+		TWRAnnual: "15.50",
 	}
 	if got != want {
 		t.Errorf("показатели:\n got  %+v\nwant %+v", got, want)
@@ -215,8 +216,8 @@ func TestMetricsCostsAndDrawdown(t *testing.T) {
 		t.Errorf("просадка: %s с %s по %s, восстановилась %s", got.Drawdown, got.DrawdownPeak, got.DrawdownTrough, got.DrawdownRecovered)
 	}
 	// период 4 дня — короче года: Калмара нет, хотя просадка есть.
-	if got.Calmar != "" || got.CalmarAnnual != "" {
-		t.Errorf("Калмар за 4 дня: %q (%q %% в год), want пусто", got.Calmar, got.CalmarAnnual)
+	if got.Calmar != "" || got.TWRAnnual != "" {
+		t.Errorf("Калмар за 4 дня: %q (%q %% в год), want пусто", got.Calmar, got.TWRAnnual)
 	}
 	if cmp, err := comparison(d, d.Indexes["MCFTR"], "RUB", []string{"acc"}, "all"); err != nil || cmp.CompareFrom != "2026-03-03" {
 		t.Errorf("сравнение с MCFTR — с %q, %v; want 2026-03-03", cmp.CompareFrom, err)
@@ -364,8 +365,8 @@ func TestMetricsCalmar(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Calmar != "0.50" || got.CalmarAnnual != "10.00" || got.Drawdown != "-20.00" {
-		t.Errorf("Калмар %s (%s %% в год, просадка %s %%), want 0.50 (10.00, -20.00)", got.Calmar, got.CalmarAnnual, got.Drawdown)
+	if got.Calmar != "0.50" || got.TWRAnnual != "10.00" || got.Drawdown != "-20.00" {
+		t.Errorf("Калмар %s (%s %% в год, просадка %s %%), want 0.50 (10.00, -20.00)", got.Calmar, got.TWRAnnual, got.Drawdown)
 	}
 }
 
@@ -399,12 +400,12 @@ func TestMetricsCalmarActiveDays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Calmar != "0.50" || got.CalmarAnnual != "10.00" {
-		t.Errorf("5 лет при счёте на 2 года: Калмар %s (%s %% в год), want 0.50 (10.00)", got.Calmar, got.CalmarAnnual)
+	if got.Calmar != "0.50" || got.TWRAnnual != "10.00" {
+		t.Errorf("5 лет при счёте на 2 года: Калмар %s (%s %% в год), want 0.50 (10.00)", got.Calmar, got.TWRAnnual)
 	}
 	// у того же счёта «12М» — год есть: годовые по последнему году.
-	if got, err := indicators(d, "RUB", []string{"acc"}, "12m"); err != nil || got.CalmarAnnual == "" {
-		t.Errorf("12М: %q, %v", got.CalmarAnnual, err)
+	if got, err := indicators(d, "RUB", []string{"acc"}, "12m"); err != nil || got.TWRAnnual == "" {
+		t.Errorf("12М: %q, %v", got.TWRAnnual, err)
 	}
 
 	// счёт моложе года — «—» даже за «5 лет».
@@ -443,14 +444,14 @@ func TestMetricsAnnualOnlyFromYear(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if half.MWR != "" || half.Calmar != "" || half.CalmarAnnual != "" {
-		t.Errorf("6М: MWR %q, Калмар %q (%q %% в год); want пусто", half.MWR, half.Calmar, half.CalmarAnnual)
+	if half.MWR != "" || half.Calmar != "" || half.TWRAnnual != "" {
+		t.Errorf("6М: MWR %q, Калмар %q (%q %% в год); want пусто", half.MWR, half.Calmar, half.TWRAnnual)
 	}
 	year, err := indicators(d, "RUB", []string{"acc"}, "12m")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if year.MWR == "" || year.Calmar == "" || year.CalmarAnnual == "" {
-		t.Errorf("12М: MWR %q, Калмар %q (%q %% в год); want оба есть", year.MWR, year.Calmar, year.CalmarAnnual)
+	if year.MWR == "" || year.Calmar == "" || year.TWRAnnual == "" {
+		t.Errorf("12М: MWR %q, Калмар %q (%q %% в год); want оба есть", year.MWR, year.Calmar, year.TWRAnnual)
 	}
 }

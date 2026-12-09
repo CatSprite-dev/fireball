@@ -15,24 +15,32 @@ type Calmar struct {
 	Ratio    decimal.Decimal // Annual / Drawdown
 }
 
-// CalmarRatio — коэффициент Калмара по ряду роста growth (например, TWR) с первой по последнюю точку.
-// Годовой рост = (последняя / первая)^(365 / дней) − 1. false — ряд короче года (годовой рост
-// по короткому отрезку вводит в заблуждение) или просадки не было (делить не на что).
+// AnnualGrowth — годовой рост по ряду growth с первой по последнюю точку: (последняя / первая)^(365 / дней) − 1.
+// false — ряд короче года (годовые по короткому отрезку вводят в заблуждение) или первая точка не положительная.
 // Степень — во float64: это показатель, а не деньги.
-func CalmarRatio(growth series.Series) (Calmar, bool) {
+func AnnualGrowth(growth series.Series) (decimal.Decimal, bool) {
 	if len(growth) < 2 {
-		return Calmar{}, false
+		return decimal.Decimal{}, false
 	}
 	first, last := growth[0], growth[len(growth)-1]
 	days := last.Date.Sub(first.Date).Hours() / 24
 	if days < 365 || !first.Value.IsPositive() {
+		return decimal.Decimal{}, false
+	}
+	total, _ := last.Value.Div(first.Value).Float64()
+	return decimal.NewFromFloat(math.Pow(total, 365/days) - 1), true
+}
+
+// CalmarRatio — коэффициент Калмара по ряду роста growth (например, TWR): AnnualGrowth / максимальная просадка.
+// false — ряд короче года или просадки не было (делить не на что).
+func CalmarRatio(growth series.Series) (Calmar, bool) {
+	annual, ok := AnnualGrowth(growth)
+	if !ok {
 		return Calmar{}, false
 	}
 	dd := MaxDrawdown(growth)
 	if dd.Depth.IsZero() {
 		return Calmar{}, false
 	}
-	total, _ := last.Value.Div(first.Value).Float64()
-	annual := decimal.NewFromFloat(math.Pow(total, 365/days) - 1)
 	return Calmar{Annual: annual, Drawdown: dd.Depth, Ratio: annual.Div(dd.Depth)}, true
 }
