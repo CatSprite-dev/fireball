@@ -5,6 +5,7 @@ import type {Found} from '../../../bindings/github.com/CatSprite-dev/fireball/v2
 import SecurityAvatar from '../SecurityAvatar.vue'
 import {currencySign} from '../../currency'
 import {errorText} from '../../data'
+import {vTip} from '../../tip'
 
 // Поле поиска бумаги с выпадающим списком. Ищет Go (ui.Search) по справочнику биржи, без сети.
 // taken — ключи бумаг, которые уже в других строках целей: их не выбрать, одна цель на бумагу.
@@ -141,7 +142,7 @@ onBeforeUnmount(unlisten)
           <SecurityAvatar :logo="f.logo" :name="f.name" :ticker="f.ticker" :color="f.color" />
           <span class="name">{{ f.name || f.ticker }}</span>
           <span class="ticker">{{ f.ticker }}</span>
-          <span v-if="f.currency && f.currency !== 'RUB'" class="currency" :title="f.currency">{{ currencySign(f.currency) }}</span>
+          <span v-if="f.currency && f.currency !== 'RUB'" class="currency" v-tip="f.currency">{{ currencySign(f.currency) }}</span>
           <span class="marks">
             <span v-if="taken.includes(f.key)" class="mark">уже в целях</span>
             <span v-if="f.mine" class="mark mine">моя</span>

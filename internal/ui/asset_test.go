@@ -141,6 +141,12 @@ func TestAsset(t *testing.T) {
 	if last := b.Values[len(b.Values)-1]; last != (Point{"2026-03-05", "2004.00"}) {
 		t.Errorf("bond last value %v, want 2004.00", last)
 	}
+	// цена в таблице бумаг — последняя точка графика цены, у облигации тоже без НКД; средняя цена 1960 / 2 = 980.
+	for _, row := range table.Positions {
+		if row.Key == "b" && (row.Price != b.Prices[len(b.Prices)-1].Value || row.Average != "980.00") {
+			t.Errorf("bond row: price %s, average %s; want %s, 980.00", row.Price, row.Average, b.Prices[len(b.Prices)-1].Value)
+		}
+	}
 	wantBondOps := []AssetOperation{
 		{Date: "2026-03-04", Kind: "coupon", Account: "Брокерский", Amount: "30.00"},
 		{Date: "2026-03-02", Kind: "buy", Account: "Брокерский", Quantity: "2", Price: "980.00", NKD: "20.00", Amount: "-1980.00"},

@@ -46,8 +46,7 @@ export function Connected(): $CancellablePromise<boolean> {
 }
 
 /**
- * Metrics — показатели счетов accountIDs за период period: "1m", "3m", "6m", "12m", "5y" или "all" —
- * с первой операции выбранных счетов.
+ * Metrics — показатели счетов accountIDs за период period (periodStart).
  */
 export function Metrics(accountIDs: string[] | null, period: string): $CancellablePromise<$models.Metrics> {
     return $Call.ByID(2228980823, accountIDs, period);

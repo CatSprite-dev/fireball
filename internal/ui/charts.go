@@ -41,11 +41,11 @@ func (s *PortfolioService) Value(ctx context.Context, accountIDs []string, perio
 	if err != nil {
 		return ValueChart{}, err
 	}
-	from, err := periodStart(period, d.Today, ledger.Filter(d.Portfolio.Events, accountIDs))
+	from, allTime, err := periodStart(period, d.Today, ledger.Filter(d.Portfolio.Events, accountIDs))
 	if err != nil {
 		return ValueChart{}, err
 	}
-	return valueChart(d, s.base, from, accountIDs, period == "all")
+	return valueChart(d, s.base, from, accountIDs, allTime)
 }
 
 // valueChart — ряд стоимости (pnl.Values) и стоимость накануне периода (pnl.For). Накануне — как в overview:
@@ -97,7 +97,7 @@ func (s *PortfolioService) Comparison(ctx context.Context, accountIDs []string, 
 func comparison(d *load.Data, index series.Series, base string, accountIDs []string, period string) (Comparison, error) {
 	today := d.Today
 	events := ledger.Filter(d.Portfolio.Events, accountIDs)
-	from, err := periodStart(period, today, events)
+	from, _, err := periodStart(period, today, events)
 	if err != nil {
 		return Comparison{}, err
 	}

@@ -70,7 +70,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
 
     <div class="metric">
       <span class="label">Период</span>
-      <PeriodSwitch v-model="period" short />
+      <PeriodSwitch v-model="period" short :asOf="overview?.asOf" />
       <span class="note muted">
         <template v-if="overview">{{ range(overview.from, overview.asOf) }}</template><template v-if="overview && accountsLabel"> · </template>{{ accountsLabel }}
       </span>

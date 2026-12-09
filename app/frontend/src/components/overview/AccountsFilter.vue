@@ -3,6 +3,7 @@ import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {PortfolioService} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
 import type {Account} from '../../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
 import {dataVersion, errorText} from '../../data'
+import {vTip} from '../../tip'
 
 // Выбранные счета живут в шапке: фильтр только сообщает о каждом изменении.
 // label — то же, что на кнопке («7 счетов из 10»), для строки периода; пока счетов нет — пусто.
@@ -74,7 +75,7 @@ watch(() => (accounts.value.length ? `${summary.value} из ${accounts.value.len
 
 <template>
   <div ref="root" class="filter" @keydown.esc="open = false">
-    <button type="button" class="toggle" aria-haspopup="true" :aria-expanded="open" :title="error || undefined" @click="open = !open">
+    <button type="button" class="toggle" aria-haspopup="true" :aria-expanded="open" v-tip="error || undefined" @click="open = !open">
       <span class="label">Счета</span>
       <span class="summary">{{ summary }}</span>
       <span v-if="accounts.length" class="count">из {{ accounts.length }}</span>

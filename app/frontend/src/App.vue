@@ -13,6 +13,7 @@ import {PortfolioService} from '../bindings/github.com/CatSprite-dev/fireball/v2
 import {dateOf, dateTime, day} from './format'
 import {connected, dataVersion, syncStatus} from './data'
 import {certificateText, offlineText} from './sync'
+import {vTip} from './tip'
 
 const tabs = ['Обзор', 'Пропорции', 'Как считается'] as const
 const tab = ref<(typeof tabs)[number]>('Обзор')
@@ -24,7 +25,7 @@ const accountIDs = ref<string[] | null>(null)
 const accountsLabel = ref('')
 const period = ref('12m')
 // День, на который загружены данные: приходит с карточками «Обзора». Показывается, пока удачной
-// синхронизации ещё не было.
+// синхронизации ещё не было; из него же номер года на кнопке периода «С начала года».
 const asOf = ref('')
 
 // Часы окна: «сегодня» в «Обновлено в …» пересчитывается сам, если окно открыто через полночь.
@@ -131,21 +132,21 @@ function refresh() {
     </div>
 
     <div v-show="tab === 'Обзор'" class="cell control">
-      <PeriodSwitch v-model="period" />
+      <PeriodSwitch v-model="period" :asOf="asOf" />
     </div>
 
     <div class="cell control">
-      <span class="as-of" :title="syncStatus?.syncedAt ? `Последнее обновление ${dateTime(syncStatus.syncedAt)}` : undefined">
+      <span class="as-of" v-tip="syncStatus?.syncedAt ? `Последнее обновление ${dateTime(syncStatus.syncedAt)}` : undefined">
         <span class="date" aria-live="polite">{{ updated }}</span>
-        <span v-if="syncStatus?.result === 'offline'" class="offline muted" :title="`${offlineText} Показаны данные из базы.`">нет связи</span>
-        <span v-else-if="syncStatus?.result === 'certificate'" class="offline muted" :title="`${certificateText} Показаны данные из базы.`">ошибка сертификата</span>
+        <span v-if="syncStatus?.result === 'offline'" class="offline muted" v-tip="`${offlineText} Показаны данные из базы.`">нет связи</span>
+        <span v-else-if="syncStatus?.result === 'certificate'" class="offline muted" v-tip="`${certificateText} Показаны данные из базы.`">ошибка сертификата</span>
       </span>
       <button
         type="button"
         class="icon"
         :class="{spin: syncStatus?.running}"
         :aria-label="syncStatus?.running ? 'Данные обновляются' : 'Обновить данные'"
-        :title="syncStatus?.running ? 'Данные обновляются' : 'Обновить данные'"
+        v-tip="syncStatus?.running ? 'Данные обновляются' : 'Обновить данные'"
         :aria-busy="syncStatus?.running"
         :disabled="syncStatus?.running"
         @click="refresh"
@@ -154,7 +155,7 @@ function refresh() {
           <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3" fill="none" stroke="var(--fg)" stroke-width="1.6" stroke-linecap="square" />
         </svg>
       </button>
-      <button type="button" class="icon" aria-label="Настройки" title="Настройки" @click="settings = true">
+      <button type="button" class="icon" aria-label="Настройки" v-tip="'Настройки'" @click="settings = true">
         <!-- Шестерёнка: обод с восемью зубцами и отверстие посередине. -->
         <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
           <path

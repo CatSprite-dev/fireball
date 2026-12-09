@@ -59,12 +59,8 @@ watch([() => props.assetKey, () => props.accountIDs, period, dataVersion], async
   }
 }, {immediate: true})
 
-// Средняя цена покупки: вложено / количество; у закрытой позиции её нет. Делим только для показа.
-const average = computed(() => {
-  const p = props.position
-  if (!p || p.closed || Number(p.quantity) === 0) return ''
-  return String(Number(p.invested) / Number(p.quantity))
-})
+// Средняя цена — из строки таблицы (Position.Average, считает Go); у закрытой позиции пусто.
+const average = computed(() => props.position?.average ?? '')
 // Цвета — из CSS-переменных, как у остального окна. Линия бумаги — оранжевая, как портфель на графиках;
 // покупки — голубые, продажи — белые: зелёный и красный в окне только для результатов.
 const css = getComputedStyle(document.documentElement)
@@ -147,7 +143,7 @@ onBeforeUnmount(() => {
 
     <div class="block">
       <span class="label">Период</span>
-      <PeriodSwitch v-model="period" short />
+      <PeriodSwitch v-model="period" short :asOf="overview?.asOf" />
       <span class="note muted">
         <template v-if="overview">{{ range(overview.from, overview.asOf) }}</template><template v-if="overview && accountsLabel"> · </template>{{ accountsLabel }}
       </span>
