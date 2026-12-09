@@ -86,9 +86,10 @@ func TestPositionTable(t *testing.T) {
 	// продано на 650: (1800 + 650) / 2400, 6 марта выплаты 35: (1800 + 35) / 1800, 10 марта цена 140:
 	// 2100 / 1800; 0.96 × 1.0208 × 1.0194 × 1.1667 − 1 = 16.56%.
 	// движение в периоде (новое поле): покупка, продажа, дивиденд и налог в марте.
+	// средняя цена: вложено 1800 / 15 шт. = 120; цена — последняя из Market.Prices, 140 на 10 марта.
 	want := Position{
 		Key: "a", Ticker: "AAA", Name: "Акция А", Logo: "/logos/RU0009024277.png", Color: "#e31d24", Kind: "share",
-		Quantity: "15", Closed: false, Moved: true, Value: "2100.00", Share: "12.02",
+		Quantity: "15", Average: "120.00", Price: "140.00", Closed: false, Moved: true, Value: "2100.00", Share: "12.02",
 		Invested: "1800.00", Paper: "100.00", Realized: "150.00", Income: "35.00", Profit: "285.00",
 		ROI: "11.40", TWR: "16.56",
 	}
@@ -96,9 +97,21 @@ func TestPositionTable(t *testing.T) {
 		t.Errorf("a:\n got  %+v\n want %+v", rows["a"], want)
 	}
 
+	// цена × количество — стоимость в таблице; средняя цена × количество — «Вложено» (её же показывает карточка).
+	a := rows["a"]
+	qty := decimal.RequireFromString(a.Quantity)
+	if v := decimal.RequireFromString(a.Price).Mul(qty).StringFixed(2); v != a.Value {
+		t.Errorf("price × quantity = %s, value %s", v, a.Value)
+	}
+	if v := decimal.RequireFromString(a.Average).Mul(qty).StringFixed(2); v != a.Invested {
+		t.Errorf("average × quantity = %s, invested %s", v, a.Invested)
+	}
+
 	// рубли: первый счёт 9000 + 5000 + 650 + 40 − 5 = 14685, второй 2000 − 1300 − 20 = 680.
 	rub := rows["RUB"]
-	if rub.Name != "Рубли" || rub.Logo != "" || rub.Kind != "currency" || rub.Value != "15365.00" || rub.Share != "87.98" || rub.Profit != "0.00" {
+	// средней цены и цены у валюты нет: они только у бумаг.
+	if rub.Name != "Рубли" || rub.Logo != "" || rub.Kind != "currency" || rub.Value != "15365.00" || rub.Share != "87.98" || rub.Profit != "0.00" ||
+		rub.Average != "" || rub.Price != "" {
 		t.Errorf("RUB: %+v", rub)
 	}
 
@@ -271,6 +284,15 @@ func TestPositionTableClosedProfit(t *testing.T) {
 	}
 	if got.ClosedProfit != "30.00" {
 		t.Errorf("closed profit = %q, want 30.00", got.ClosedProfit)
+	}
+	// у закрытой «b» средней цены и цены нет, у «a» есть.
+	for _, row := range got.Positions {
+		if row.Key == "b" && (row.Average != "" || row.Price != "") {
+			t.Errorf("closed b: average %q, price %q, want empty", row.Average, row.Price)
+		}
+		if row.Key == "a" && (row.Average != "100.00" || row.Price != "100.00") {
+			t.Errorf("a: average %q, price %q, want 100.00", row.Average, row.Price)
+		}
 	}
 
 	// без закрытых позиций — пусто.

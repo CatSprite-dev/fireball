@@ -20,6 +20,9 @@ type Position struct {
 	Color    string `json:"color"`    // фирменный цвет "#e31d24"; пусто — нет
 	Kind     string `json:"kind"`     // группа: etf, bond, share, futures, option, currency, other
 	Quantity string `json:"quantity"` // количество на сегодня
+	// Только у бумаг (ledger.IsSecurity), которые есть на сегодня; у закрытых и прочих пусто.
+	Average string `json:"average"` // средняя цена: вложено / количество, без НКД и комиссий
+	Price   string `json:"price"`   // последняя цена одной бумаги (securityPrice), как на графике карточки; нет цены — пусто
 	Closed   bool   `json:"closed"`   // количество 0
 	Moved    bool   `json:"moved"`    // в периоде было движение: сделка, выплата, налог или комиссия по бумаге (pnl.Daily.Moved)
 	Value    string `json:"value"`    // стоимость сегодня
@@ -80,11 +83,11 @@ func (s *PortfolioService) Positions(ctx context.Context, accountIDs []string, p
 	if err != nil {
 		return PositionTable{}, err
 	}
-	from, err := periodStart(period, d.Today, ledger.Filter(d.Portfolio.Events, accountIDs))
+	from, allTime, err := periodStart(period, d.Today, ledger.Filter(d.Portfolio.Events, accountIDs))
 	if err != nil {
 		return PositionTable{}, err
 	}
-	return positionTable(d, s.base, from, accountIDs, period == "all")
+	return positionTable(d, s.base, from, accountIDs, allTime)
 }
 
 // positionTable — строки таблицы из прибыли по позициям (pnl.For), итоги групп и таблицы.
@@ -157,6 +160,12 @@ func positionTable(d *load.Data, base string, from time.Time, accountIDs []strin
 		}
 		if !t.PositionsValue.IsZero() {
 			row.Share = percent(pos.Value, t.PositionsValue)
+		}
+		if ledger.IsSecurity(pos.Kind) && !pos.Quantity.IsZero() {
+			row.Average = pos.Cost.Div(pos.Quantity).StringFixed(2)
+			if price, ok := securityPrice(d.Market, pos.Key, d.Today); ok {
+				row.Price = price.StringFixed(2)
+			}
 		}
 		if ledger.IsSecurity(pos.Kind) {
 			r := positionReturns(pos.Profit(), days[pos.Key])

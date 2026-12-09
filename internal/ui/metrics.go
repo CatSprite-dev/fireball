@@ -40,8 +40,7 @@ type Metrics struct {
 	TWRAnnual string `json:"twrAnnual"` // годовой TWR, %: "10.00"; пусто на отрезке короче года
 }
 
-// Metrics — показатели счетов accountIDs за период period: "1m", "3m", "6m", "12m", "5y" или "all" —
-// с первой операции выбранных счетов.
+// Metrics — показатели счетов accountIDs за период period (periodStart).
 func (s *PortfolioService) Metrics(ctx context.Context, accountIDs []string, period string) (Metrics, error) {
 	d, err := s.current()
 	if err != nil {
@@ -53,7 +52,7 @@ func (s *PortfolioService) Metrics(ctx context.Context, accountIDs []string, per
 func indicators(d *load.Data, base string, accountIDs []string, period string) (Metrics, error) {
 	today := d.Today
 	events := ledger.Filter(d.Portfolio.Events, accountIDs)
-	from, err := periodStart(period, today, events)
+	from, _, err := periodStart(period, today, events)
 	if err != nil {
 		return Metrics{}, err
 	}
@@ -108,26 +107,32 @@ func indicators(d *load.Data, base string, accountIDs []string, period string) (
 // minAnnualDays — короче скольких дней отрезок не переводится в годовые (MWR, годовой TWR, Калмар).
 const minAnnualDays = 365
 
-// periodStart — первый день периода. Для "all" — день первой операции; нет операций — сегодня.
-func periodStart(period string, today time.Time, events []ledger.Event) (time.Time, error) {
+// periodStart — первый день периода и признак «всё время»: одно место разбора кода периода для всех методов.
+// "7d", "1m", "3m", "6m", "12m", "5y" — столько назад от сегодня; "ytd" — 1 января текущего года;
+// "all" — день первой операции, нет операций — сегодня.
+func periodStart(period string, today time.Time, events []ledger.Event) (from time.Time, allTime bool, err error) {
 	switch period {
+	case "7d":
+		return today.AddDate(0, 0, -7), false, nil
 	case "1m":
-		return today.AddDate(0, -1, 0), nil
+		return today.AddDate(0, -1, 0), false, nil
 	case "3m":
-		return today.AddDate(0, -3, 0), nil
+		return today.AddDate(0, -3, 0), false, nil
 	case "6m":
-		return today.AddDate(0, -6, 0), nil
+		return today.AddDate(0, -6, 0), false, nil
+	case "ytd":
+		return time.Date(today.Year(), time.January, 1, 0, 0, 0, 0, today.Location()), false, nil
 	case "12m":
-		return today.AddDate(-1, 0, 0), nil
+		return today.AddDate(-1, 0, 0), false, nil
 	case "5y":
-		return today.AddDate(-5, 0, 0), nil
+		return today.AddDate(-5, 0, 0), false, nil
 	case "all":
 		if first := ledger.FirstDay(events); !first.IsZero() && first.Before(today) {
-			return first, nil
+			return first, true, nil
 		}
-		return today, nil
+		return today, true, nil
 	}
-	return time.Time{}, fmt.Errorf("unknown period %q", period)
+	return time.Time{}, false, fmt.Errorf("unknown period %q", period)
 }
 
 // growthPercent — рост в процентах: (рост − 1) × 100, 1.155 → 15.5.

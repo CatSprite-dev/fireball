@@ -207,7 +207,7 @@ func TestComparisonTWRMatchesTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	from, err := periodStart("12m", today, events)
+	from, _, err := periodStart("12m", today, events)
 	if err != nil {
 		t.Fatal(err)
 	}

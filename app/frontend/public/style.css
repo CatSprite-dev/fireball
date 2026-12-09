@@ -111,3 +111,25 @@ button, th, .label {
 .pos { color: var(--pos); }
 .neg { color: var(--neg); }
 .muted { color: var(--muted); }
+
+/* Подсказка при наведении (src/tip.ts): одна на окно, у значка «?» и у v-tip. */
+.tip {
+    position: fixed;
+    z-index: 100;
+    max-width: 320px;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--fg);
+    font-family: var(--sans);
+    font-size: 13px;
+    line-height: 1.4;
+    letter-spacing: 0;
+    text-transform: none;
+    font-weight: 400;
+    white-space: normal;
+    pointer-events: none;
+}
+.tip[hidden] {
+    display: none;
+}

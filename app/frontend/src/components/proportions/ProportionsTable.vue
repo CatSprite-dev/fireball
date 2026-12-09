@@ -8,6 +8,7 @@ import {currencyHint, currencySign} from '../../currency'
 import {percentTotal, showPercent, validPercent} from '../../percent'
 import {day, rub, signedRub} from '../../format'
 import {rowID, type TargetRow} from './targetRow'
+import {vTip} from '../../tip'
 
 // Цели и план одной таблицей. Строки целей живут на странице: таблица сообщает о каждом изменении
 // (change), а цифры плана берёт из ответа Go по uid строки. План считает Go, окно только показывает.
@@ -126,11 +127,11 @@ function percent(s: string): string {
         <thead>
           <tr>
             <th class="label">Бумага</th>
-            <th class="label num" title="Доля от всего счёта сегодня">Сейчас</th>
-            <th class="label num" title="Доля, которую вы задали в целях">Цель</th>
+            <th class="label num" v-tip="'Доля от всего счёта сегодня'">Сейчас</th>
+            <th class="label num" v-tip="'Доля, которую вы задали в целях'">Цель</th>
             <th class="label num">Лоты</th>
             <th class="label num">Сумма, ₽</th>
-            <th class="label num" title="Доля от всего счёта после плана">После</th>
+            <th class="label num" v-tip="'Доля от всего счёта после плана'">После</th>
             <th class="label num">Цена лота, ₽</th>
             <th class="remove-col"><span class="sr">Убрать</span></th>
           </tr>
@@ -148,11 +149,11 @@ function percent(s: string): string {
                 @cancel="changing = null"
               />
               <template v-else>
-                <button type="button" class="paper" title="Сменить бумагу" @click="changing = r.id">
+                <button type="button" class="paper" v-tip="'Сменить бумагу'" @click="changing = r.id">
                   <SecurityAvatar :logo="r.logo" :name="r.name" :ticker="r.ticker" :color="r.color" />
                   <span class="name">{{ r.name || r.ticker }}</span>
                   <span class="ticker">{{ r.ticker }}</span>
-                  <span v-if="r.currency && r.currency !== 'RUB'" class="currency" :title="r.currency">{{ currencySign(r.currency) }}</span>
+                  <span v-if="r.currency && r.currency !== 'RUB'" class="currency" v-tip="r.currency">{{ currencySign(r.currency) }}</span>
                 </button>
                 <span v-if="r.currency && r.currency !== 'RUB'" class="hint">{{ currencyHint(r.currency) }}</span>
               </template>
@@ -166,7 +167,7 @@ function percent(s: string): string {
                 :value="r.weight"
                 placeholder="0"
                 aria-label="Цель, %"
-                :title="validPercent(r.weight) ? undefined : 'Нужно число от 0 до 100'"
+                v-tip="validPercent(r.weight) ? undefined : 'Нужно число от 0 до 100'"
                 @input="e => setWeight(r.id, (e.target as HTMLInputElement).value)"
               /><span class="unit">%</span>
             </td>
@@ -179,7 +180,7 @@ function percent(s: string): string {
               <span v-if="planned.get(r.uid)?.priceDate && planned.get(r.uid)!.priceDate !== priceDay" class="date">от {{ day(planned.get(r.uid)!.priceDate) }}</span>
             </td>
             <td class="remove-col">
-              <button type="button" class="remove" aria-label="Убрать бумагу" title="Убрать бумагу" @click="remove(r.id)">✕</button>
+              <button type="button" class="remove" aria-label="Убрать бумагу" v-tip="'Убрать бумагу'" @click="remove(r.id)">✕</button>
             </td>
           </tr>
 
@@ -189,7 +190,7 @@ function percent(s: string): string {
                 <SecurityAvatar :logo="p.logo" :name="p.name" :ticker="p.ticker" :color="p.color" />
                 <span class="name">{{ p.name || p.ticker }}</span>
                 <span class="ticker">{{ p.ticker }}</span>
-                <span v-if="p.currency && p.currency !== 'RUB'" class="currency" :title="p.currency">{{ currencySign(p.currency) }}</span>
+                <span v-if="p.currency && p.currency !== 'RUB'" class="currency" v-tip="p.currency">{{ currencySign(p.currency) }}</span>
               </span>
             </td>
             <td class="num muted" :class="{stale}">{{ percent(p.share) }}</td>

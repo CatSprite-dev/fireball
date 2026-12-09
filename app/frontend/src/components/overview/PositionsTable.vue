@@ -8,19 +8,21 @@ import {rub, signedPercent, signedRub, tone} from '../../format'
 import {currencySign} from '../../currency'
 import {dataVersion, errorText} from '../../data'
 import {positionHelp} from '../../help'
+import {vTip} from '../../tip'
 
 // selected — ключ бумаги, чья карточка открыта: её строка подсвечена. Клик по строке бумаги (акции,
 // облигации, фонда) — select; table — таблица после каждого ответа, из неё карточка берёт цифры строки.
 const props = defineProps<{accountIDs: string[] | null; period: string; selected: string}>()
 const emit = defineEmits<{select: [key: string]; table: [table: PositionTable | null]}>()
 
-type ColumnKey = 'ticker' | 'quantity' | 'value' | 'invested' | 'paper' | 'realized' | 'income' | 'profit' | 'roi' | 'twr' | 'share'
+type ColumnKey = 'ticker' | 'quantity' | 'average' | 'price' | 'value' | 'invested' | 'paper' | 'realized' | 'income' | 'profit' | 'roi' | 'twr' | 'share'
 type TotalKey = 'value' | 'invested' | 'paper' | 'realized' | 'income' | 'profit' | 'roi' | 'twr'
 // Как показывать число в строке бумаги: count — количество, money — рубли, signed — рубли со знаком
 // и цветом, percent — проценты со знаком и цветом, share — доля с полоской.
 type Format = 'count' | 'money' | 'signed' | 'percent' | 'share'
 // Колонка таблицы. on — видна при первом запуске; total — есть итог в строках групп и «Итого»
-// (поле с тем же ключом у группы); strong — жирным; muted: always — всегда приглушена, zero — когда 0.
+// (поле с тем же ключом у группы); strong — жирным; muted: always — всегда приглушена, zero — когда 0;
+// open — число только у открытых позиций видов openKinds, у остальных строк ячейка пустая.
 type Column = {
   key: ColumnKey
   title: string
@@ -30,13 +32,18 @@ type Column = {
   total?: boolean
   strong?: boolean
   muted?: 'always' | 'zero'
+  open?: string[]
 }
 
 // Все колонки по порядку, одно место: новая колонка добавляется сюда строкой.
 // «Бумага» видна всегда, в выборе колонок её нет.
+// Количество — у бумаг, фьючерсов и опционов; средняя цена и цена из Go приходят только у бумаг.
+const quantityKinds = ['share', 'bond', 'etf', 'futures', 'option']
 const columns: Column[] = [
   {key: 'ticker', title: 'Бумага', tip: positionHelp.ticker},
-  {key: 'quantity', title: 'Кол-во', tip: positionHelp.quantity, format: 'count', muted: 'always'},
+  {key: 'quantity', title: 'Количество', tip: positionHelp.quantity, format: 'count', on: true, muted: 'always', open: quantityKinds},
+  {key: 'average', title: 'Средняя цена, ₽', tip: positionHelp.average, format: 'money', on: true, muted: 'always', open: ['share', 'bond', 'etf']},
+  {key: 'price', title: 'Цена, ₽', tip: positionHelp.price, format: 'money', on: true, open: ['share', 'bond', 'etf']},
   {key: 'value', title: 'Стоимость, ₽', tip: positionHelp.value, format: 'money', on: true, total: true, strong: true},
   {key: 'invested', title: 'Вложено, ₽', tip: positionHelp.invested, format: 'money', total: true, muted: 'always'},
   {key: 'paper', title: 'Бумажная, ₽', tip: positionHelp.paper, format: 'signed', total: true},
@@ -51,8 +58,8 @@ const optional = columns.filter(c => c.key !== 'ticker')
 
 // Выбор колонок запоминается в localStorage: список включённых ключей. Не прочиталось или не то
 // внутри — набор по умолчанию; незнакомые ключи пропускаются, колонки не из списка выключены.
-// v2: набор по умолчанию сменился (Стоимость, Выплаты, Прибыль), прежний выбор не переносится.
-const columnsStorage = 'positions.columns.v2'
+// v3: в набор по умолчанию добавились Количество, Средняя цена и Цена, прежний выбор не переносится.
+const columnsStorage = 'positions.columns.v3'
 function defaultColumns(): ColumnKey[] {
   return optional.filter(c => c.on).map(c => c.key)
 }
@@ -76,6 +83,10 @@ watch(enabled, keys => {
   }
 })
 const shown = computed(() => columns.filter(c => c.key === 'ticker' || enabled.value.includes(c.key)))
+// Ширина: «Бумага» по самому длинному названию, не шире 360px (обёртка .security-box), числовые колонки
+// делят остальное поровну: их доли в сумме 100%, поэтому «Бумаге» достаётся только её содержимое.
+// Число шире своей доли колонку не сжимает (nowrap). Числовых колонок нет — «Бумага» на всю ширину.
+const numberWidth = computed(() => `${100 / Math.max(shown.value.length - 1, 1)}%`)
 
 // Список колонок под кнопкой «Колонки»: закрывается кликом мимо и Escape.
 const picking = ref(false)
@@ -163,12 +174,17 @@ function ariaSort(key: ColumnKey) {
   return sortDesc.value ? 'descending' : 'ascending'
 }
 
-// Деньги приходят строкой; в число — только для показа и сортировки.
+// Деньги приходят строкой; в число — только для показа и сортировки. Пустая ячейка меньше любого числа.
+function sortValue(key: Exclude<ColumnKey, 'ticker'>, p: Position): number {
+  const c = columns.find(c => c.key === key)
+  const v = c ? cellValue(c, p) : ''
+  return v === '' ? -Infinity : Number(v)
+}
 function compare(a: Position, b: Position): number {
   const key = sortKey.value
   const result = key === 'ticker'
     ? (a.name || a.ticker).localeCompare(b.name || b.ticker, 'ru')
-    : (a[key] === '' ? -Infinity : Number(a[key])) - (b[key] === '' ? -Infinity : Number(b[key]))
+    : sortValue(key, a) - sortValue(key, b)
   return sortDesc.value ? -result : result
 }
 
@@ -230,11 +246,19 @@ function totalClass(c: Column, totals: Totals): string {
 }
 
 // Ячейка бумаги по формату колонки (кроме «Бумаги» и доли: у них своя разметка).
+// Значение ячейки; у колонки с open — пусто у закрытых позиций и у видов не из open.
+function applies(c: Column, p: Position): boolean {
+  return !c.open || (!p.closed && c.open.includes(p.kind))
+}
+function cellValue(c: Column, p: Position): string {
+  return applies(c, p) ? (p[c.key as Exclude<ColumnKey, 'ticker'>] as string) : ''
+}
+// Колонка к строке не относится — ячейка пустая; относится, но числа нет — прочерк.
 function cellText(c: Column, p: Position): string {
-  return formatted(c, p[c.key as Exclude<ColumnKey, 'ticker'>] as string)
+  return applies(c, p) ? formatted(c, cellValue(c, p)) : ''
 }
 function cellClass(c: Column, p: Position): string[] {
-  const v = p[c.key as Exclude<ColumnKey, 'ticker'>] as string
+  const v = cellValue(c, p)
   const result: string[] = []
   if (c.strong) result.push('strong')
   if (c.muted === 'always' || (c.muted === 'zero' && Number(v) === 0)) result.push('muted')
@@ -303,7 +327,7 @@ function shareWidth(s: string): string {
           </svg>
         </button>
         <div v-if="picking" class="popup">
-          <label v-for="c in optional" :key="c.key" class="item" :title="c.tip">
+          <label v-for="c in optional" :key="c.key" class="item">
             <input type="checkbox" :value="c.key" v-model="enabled" />
             <span>{{ c.title }}</span>
           </label>
@@ -318,8 +342,8 @@ function shareWidth(s: string): string {
       <table>
         <thead>
           <tr>
-            <th v-for="c in shown" :key="c.key" :class="{num: c.key !== 'ticker'}" :aria-sort="ariaSort(c.key)">
-              <button type="button" class="sort" :class="{active: sortKey === c.key}" :title="c.tip" @click="sortBy(c.key)">
+            <th v-for="c in shown" :key="c.key" :class="{num: c.key !== 'ticker'}" :style="c.key === 'ticker' ? undefined : {width: numberWidth}" :aria-sort="ariaSort(c.key)">
+              <button type="button" class="sort" :class="{active: sortKey === c.key}" v-tip="c.tip" @click="sortBy(c.key)">
                 {{ c.title }}<span class="arrow">{{ sortIcon(c.key) }}</span>
               </button>
             </th>
@@ -349,16 +373,18 @@ function shareWidth(s: string): string {
             >
               <template v-for="c in shown" :key="c.key">
                 <td v-if="c.key === 'ticker'" class="security">
-                  <SecurityAvatar
-                    class="avatar"
-                    :logo="p.kind === 'currency' ? '' : p.logo"
-                    :name="p.name"
-                    :ticker="p.ticker"
-                    :color="p.kind === 'currency' ? '' : p.color"
-                    :text="avatarText(p)"
-                  />
-                  <span class="name">{{ p.name || p.ticker }}</span>
-                  <span v-if="p.name && p.ticker" class="ticker">{{ p.ticker }}</span>
+                  <span class="security-box" v-tip.overflow="p.name || p.ticker">
+                    <SecurityAvatar
+                      class="avatar"
+                      :logo="p.kind === 'currency' ? '' : p.logo"
+                      :name="p.name"
+                      :ticker="p.ticker"
+                      :color="p.kind === 'currency' ? '' : p.color"
+                      :text="avatarText(p)"
+                    />
+                    <span class="name">{{ p.name || p.ticker }}</span>
+                    <span v-if="p.name && p.ticker" class="ticker">{{ p.ticker }}</span>
+                  </span>
                 </td>
                 <td v-else-if="c.format === 'share'" class="num">
                   <span class="share">
@@ -509,8 +535,8 @@ function shareWidth(s: string): string {
 .scroll {
   overflow-x: auto;
 }
-/* Ширина по содержимому видимых колонок: ячейки не переносятся (nowrap), поэтому таблица не сжимается
-   уже текста, а когда колонок много и окно узкое, прокручивается в .scroll. */
+/* Ячейки не переносятся (nowrap): когда колонок много и окно узкое, таблица шире окна и прокручивается
+   в .scroll. Ширины колонок — numberWidth и .security-box. */
 table {
   width: 100%;
   border-collapse: collapse;
@@ -570,8 +596,10 @@ thead th {
   font-weight: 600;
   cursor: pointer;
 }
-.security {
-  max-width: 320px;
+/* max-width у ячеек таблицы не работает, поэтому обрезает обёртка; полное название — в v-tip.overflow. */
+.security-box {
+  display: block;
+  max-width: 360px;
   overflow: hidden;
   text-overflow: ellipsis;
 }

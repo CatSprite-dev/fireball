@@ -42,11 +42,11 @@ func (s *PortfolioService) Overview(ctx context.Context, accountIDs []string, pe
 	if err != nil {
 		return Overview{}, err
 	}
-	from, err := periodStart(period, d.Today, ledger.Filter(d.Portfolio.Events, accountIDs))
+	from, allTime, err := periodStart(period, d.Today, ledger.Filter(d.Portfolio.Events, accountIDs))
 	if err != nil {
 		return Overview{}, err
 	}
-	return overview(d, s.base, from, accountIDs, period == "all")
+	return overview(d, s.base, from, accountIDs, allTime)
 }
 
 // overview — карточки по счетам accountIDs. Стоимость поправлена на необъяснённое расхождение

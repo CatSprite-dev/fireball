@@ -6,6 +6,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/CatSprite-dev/fireball/v2/internal/ledger"
 	"github.com/CatSprite-dev/fireball/v2/internal/load"
 	"github.com/CatSprite-dev/fireball/v2/internal/pnl"
@@ -39,7 +41,7 @@ func (s *PortfolioService) Asset(ctx context.Context, accountIDs []string, perio
 	if err != nil {
 		return Asset{}, err
 	}
-	from, err := periodStart(period, d.Today, ledger.Filter(d.Portfolio.Events, accountIDs))
+	from, _, err := periodStart(period, d.Today, ledger.Filter(d.Portfolio.Events, accountIDs))
 	if err != nil {
 		return Asset{}, err
 	}
@@ -65,23 +67,31 @@ func asset(d *load.Data, base string, from time.Time, accountIDs []string, key s
 	}, nil
 }
 
-// assetPrices — цена одной бумаги по дням с from по today: та же, что берёт snapshot для стоимости
-// (series.At по ценам позиции, у облигации — рубли из процента от номинала, без НКД).
+// assetPrices — цена одной бумаги по дням с from по today (securityPrice).
 func assetPrices(m *load.Market, key string, from, today time.Time) []Point {
-	prices := m.Prices[key]
-	bond, isBond := m.Bonds[key]
 	var result []Point
 	for day := from; !day.After(today); day = day.AddDate(0, 0, 1) {
-		price, ok := prices.At(day)
-		if ok && isBond {
-			price, _, ok = snapshot.BondPrice(price, bond, day)
+		if price, ok := securityPrice(m, key, day); ok {
+			result = append(result, Point{Date: day.Format(time.DateOnly), Value: price.StringFixed(2)})
 		}
-		if !ok {
-			continue
-		}
-		result = append(result, Point{Date: day.Format(time.DateOnly), Value: price.Value.StringFixed(2)})
 	}
 	return result
+}
+
+// securityPrice — цена одной бумаги key на день day: та же, что берёт snapshot для стоимости
+// (series.At по ценам позиции, у облигации — рубли из процента от номинала, без НКД). Нет цены — false.
+func securityPrice(m *load.Market, key string, day time.Time) (decimal.Decimal, bool) {
+	price, ok := m.Prices[key].At(day)
+	if !ok {
+		return decimal.Zero, false
+	}
+	if bond, isBond := m.Bonds[key]; isBond {
+		price, _, ok = snapshot.BondPrice(price, bond, day)
+		if !ok {
+			return decimal.Zero, false
+		}
+	}
+	return price.Value, true
 }
 
 // assetOperations — события книги позиции key на счетах accountIDs с from по today, от новых к старым.

@@ -87,21 +87,29 @@ func TestPeriodStart(t *testing.T) {
 	first := ledger.Event{Date: time.Date(2020, time.March, 16, 10, 0, 0, 0, time.UTC)}
 
 	checks := []struct {
-		period string
-		want   time.Time
+		period  string
+		want    time.Time
+		allTime bool
 	}{
-		{"1m", time.Date(2026, time.October, 21, 0, 0, 0, 0, time.UTC)},
-		{"12m", time.Date(2025, time.November, 21, 0, 0, 0, 0, time.UTC)},
-		{"5y", time.Date(2021, time.November, 21, 0, 0, 0, 0, time.UTC)},
-		{"all", time.Date(2020, time.March, 16, 0, 0, 0, 0, time.UTC)},
+		{"7d", time.Date(2026, time.November, 14, 0, 0, 0, 0, time.UTC), false},
+		{"1m", time.Date(2026, time.October, 21, 0, 0, 0, 0, time.UTC), false},
+		{"ytd", time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC), false},
+		{"12m", time.Date(2025, time.November, 21, 0, 0, 0, 0, time.UTC), false},
+		{"5y", time.Date(2021, time.November, 21, 0, 0, 0, 0, time.UTC), false},
+		{"all", time.Date(2020, time.March, 16, 0, 0, 0, 0, time.UTC), true},
 	}
 	for _, c := range checks {
-		got, err := periodStart(c.period, today, []ledger.Event{first})
-		if err != nil || !got.Equal(c.want) {
-			t.Errorf("%s: got %s %v, want %s", c.period, got.Format(time.DateOnly), err, c.want.Format(time.DateOnly))
+		got, allTime, err := periodStart(c.period, today, []ledger.Event{first})
+		if err != nil || !got.Equal(c.want) || allTime != c.allTime {
+			t.Errorf("%s: got %s %v %v, want %s %v", c.period, got.Format(time.DateOnly), allTime, err, c.want.Format(time.DateOnly), c.allTime)
 		}
 	}
-	if _, err := periodStart("2w", today, nil); err == nil {
+	// 1 января «С начала года» — один день, сегодня.
+	newYear := time.Date(2027, time.January, 1, 0, 0, 0, 0, time.UTC)
+	if got, _, err := periodStart("ytd", newYear, nil); err != nil || !got.Equal(newYear) {
+		t.Errorf("ytd on January 1: got %s %v", got.Format(time.DateOnly), err)
+	}
+	if _, _, err := periodStart("2w", today, nil); err == nil {
 		t.Error("unknown period: want error")
 	}
 }
