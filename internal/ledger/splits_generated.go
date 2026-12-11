@@ -146,7 +146,8 @@ var generatedSplitsByAssetUID = map[string][]split{
 		{date: time.Date(2022, 8, 29, 0, 0, 0, 0, moscow), before: 1, after: 3}, // yahoo NDAQ
 	},
 	"2c5fc458-246f-4aca-a6cf-7a6f99a7d06d": {
-		{date: time.Date(2017, 8, 29, 0, 0, 0, 0, moscow), before: 50, after: 1}, // yahoo BLNK
+		{date: time.Date(2017, 8, 29, 0, 0, 0, 0, moscow), before: 50, after: 1},  // yahoo BLNK
+		{date: time.Date(2026, 12, 11, 0, 0, 0, 0, moscow), before: 30, after: 1}, // yahoo BLNK
 	},
 	"2c7be540-a8de-4339-89a6-83621f0ea12c": {
 		{date: time.Date(2024, 2, 9, 0, 0, 0, 0, moscow), before: 4, after: 5}, // yahoo CENTA
@@ -169,6 +170,9 @@ var generatedSplitsByAssetUID = map[string][]split{
 	},
 	"33be35c2-2340-435c-867e-67aa7e9859aa": {
 		{date: time.Date(2015, 11, 18, 0, 0, 0, 0, moscow), before: 1, after: 4}, // yahoo AX
+	},
+	"33f615b5-9140-4353-b54e-a69c36ce74eb": {
+		{date: time.Date(2026, 11, 17, 0, 0, 0, 0, moscow), before: 20, after: 1}, // yahoo SLQT
 	},
 	"35a03a0d-2202-4b9d-a654-6598fc015167": {
 		{date: time.Date(2020, 12, 1, 0, 0, 0, 0, moscow), before: 1, after: 2}, // yahoo SNX
@@ -644,6 +648,10 @@ var generatedSplitsByAssetUID = map[string][]split{
 	"bf8e2bf2-ccd3-41a0-94d1-80f10a6694f1": {
 		{date: time.Date(2021, 6, 29, 0, 0, 0, 0, moscow), before: 1, after: 3}, // yahoo CSX
 	},
+	"c09d4ec1-1e33-41c3-bce5-aa4425509c72": {
+		{date: time.Date(2026, 4, 13, 0, 0, 0, 0, moscow), before: 10, after: 1}, // yahoo IRLA
+		{date: time.Date(2026, 6, 30, 0, 0, 0, 0, moscow), before: 20, after: 1}, // yahoo IRLA
+	},
 	"c09fc5cb-42f1-42d5-8990-3d0e64d3c69f": {
 		{date: time.Date(2022, 7, 13, 0, 0, 0, 0, moscow), before: 1, after: 5}, // moex SCFT
 	},
@@ -695,6 +703,9 @@ var generatedSplitsByAssetUID = map[string][]split{
 	"ce2f7973-24ff-47b9-90fb-7147242e8761": {
 		{date: time.Date(2014, 3, 19, 0, 0, 0, 0, moscow), before: 1, after: 2}, // yahoo WLK
 	},
+	"cf84caa2-a963-4313-8135-72fc57813ac1": {
+		{date: time.Date(2026, 12, 7, 0, 0, 0, 0, moscow), before: 1, after: 3}, // yahoo SITM
+	},
 	"d0bc56c7-c150-4b8b-a732-cb5e46c1ef99": {
 		{date: time.Date(2014, 7, 10, 0, 0, 0, 0, moscow), before: 1, after: 2}, // yahoo ALK
 	},
@@ -737,6 +748,9 @@ var generatedSplitsByAssetUID = map[string][]split{
 	"db0eb5bc-4fb7-4277-9aee-0550cac0fdfc": {
 		{date: time.Date(2026, 10, 14, 0, 0, 0, 0, moscow), before: 20, after: 1}, // yahoo SKIN
 	},
+	"db89600f-7927-4275-a9ab-8d0f2d5ff9e4": {
+		{date: time.Date(2019, 7, 8, 0, 0, 0, 0, moscow), before: 5, after: 1}, // yahoo HAPN
+	},
 	"dca8471f-90f9-4dd0-96cb-35323717fe14": {
 		{date: time.Date(2024, 10, 1, 0, 0, 0, 0, moscow), before: 1, after: 100}, // moex AKQU
 	},
@@ -774,6 +788,9 @@ var generatedSplitsByAssetUID = map[string][]split{
 	},
 	"ee70789c-fd9f-46be-b1b1-65a26e294bef": {
 		{date: time.Date(2021, 5, 14, 0, 0, 0, 0, moscow), before: 1, after: 5}, // yahoo CP
+	},
+	"ef1b3f4a-d678-4dcf-aa4e-677ea655dff8": {
+		{date: time.Date(2026, 11, 17, 0, 0, 0, 0, moscow), before: 20, after: 1}, // yahoo SLQT
 	},
 	"ef45ee80-d45e-46d5-88e1-90b8afa68d49": {
 		{date: time.Date(2016, 7, 1, 0, 0, 0, 0, moscow), before: 4, after: 1}, // yahoo ACLS
