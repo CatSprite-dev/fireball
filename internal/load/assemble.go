@@ -1,6 +1,7 @@
 package load
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -146,6 +147,29 @@ func assembleRates(needed, optional map[string]bool, cur convert.Currencies, can
 	return fx.New(base, points), nil
 }
 
+// convertHistory переводит результат series.Merge на месте. Последняя точка к первому
+// изменению количества нужна для оценки, более ранние точки без курса можно пропустить.
+func convertHistory(points series.Series, history ledger.History, rate func(time.Time) (decimal.Decimal, error)) (series.Series, error) {
+	var required series.Point
+	if len(history) > 0 {
+		required, _ = points.At(series.Day(history[0].Date))
+	}
+	start := 0
+	for i, p := range points {
+		r, err := rate(p.Date)
+		if err != nil {
+			if errors.Is(err, fx.ErrNoRate) && p.Date.Before(required.Date) {
+				// Отсекаем весь префикс, чтобы At не вернул старую цену другого инструмента.
+				start = i + 1
+				continue
+			}
+			return nil, err
+		}
+		points[i].Value = p.Value.Mul(r)
+	}
+	return points[start:], nil
+}
+
 // assemblePrices — цена каждой позиции в базовой валюте: свечи всех её инструментов, склеенные
 // с ценами сделок. Валюта — по курсу; облигации — в % от номинала, без перевода.
 func assemblePrices(positions map[string]*ledger.Flows, uidsByKey map[string][]string, tradePrices map[string]series.Series, rates *fx.Rates, instruments map[string]tinvest.Instrument, candles map[string][]tinvest.Candle) (map[string]series.Series, error) {
@@ -158,6 +182,7 @@ func assemblePrices(positions map[string]*ledger.Flows, uidsByKey map[string][]s
 			continue
 		}
 		var parts []series.Series
+		source := make(map[time.Time]string)
 		for _, uid := range uidsByKey[key] {
 			if len(candles[uid]) == 0 {
 				continue
@@ -171,21 +196,46 @@ func assemblePrices(positions map[string]*ledger.Flows, uidsByKey map[string][]s
 				if !ok {
 					return nil, fmt.Errorf("instrument %s: not in store", uid)
 				}
-				points, err = rates.Convert(points, strings.ToUpper(inst.Currency))
-				if err != nil {
+				// Неизвестная валюта остаётся ошибкой, даже если все даты перекрыты другим UID.
+				if _, err := rates.Rate(strings.ToUpper(inst.Currency), points[0].Date); err != nil && !errors.Is(err, fx.ErrNoRate) {
 					return nil, fmt.Errorf("prices %s: %w", uid, err)
+				}
+				// На одну дату series.Merge берёт первую свечу, даже если у неё нет курса.
+				for _, p := range points {
+					if _, ok := source[p.Date]; !ok {
+						source[p.Date] = uid
+					}
 				}
 			}
 			parts = append(parts, points)
 		}
-		prices[key] = series.Merge(append(parts, tradePrices[key])...)
+		merged := series.Merge(append(parts, tradePrices[key])...)
+		if f.Kind == ledger.InstrumentBond {
+			prices[key] = merged
+			continue
+		}
+		points, err := convertHistory(merged, f.History, func(day time.Time) (decimal.Decimal, error) {
+			uid, ok := source[day]
+			if !ok {
+				return decimal.NewFromInt(1), nil // цена сделки уже в базовой валюте
+			}
+			rate, err := rates.Rate(strings.ToUpper(instruments[uid].Currency), day)
+			if err != nil {
+				return decimal.Zero, fmt.Errorf("prices %s: %w", uid, err)
+			}
+			return rate, nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		prices[key] = points
 	}
 	return prices, nil
 }
 
 // assembleBonds — номинал и НКД каждой облигации по дням, склеенные по всем её инструментам, в base.
 // Брокер отдаёт их в валюте номинала без её названия: валюта — из currencies (ключ → код), перевод
-// по курсу каждого дня. Рублёвые не меняются. Валюта неизвестна или курса нет — ошибка с uid бумаги.
+// по курсу каждого дня. Рублёвые не меняются. Валюта неизвестна или нет нужного курса — ошибка с uid бумаги.
 func assembleBonds(positions map[string]*ledger.Flows, uidsByKey map[string][]string, accrued map[string][]tinvest.AccruedInterest, currencies map[string]string, rates *fx.Rates, base string) (map[string]snapshot.Bond, error) {
 	bonds := make(map[string]snapshot.Bond)
 	for key, f := range positions {
@@ -213,11 +263,12 @@ func assembleBonds(positions map[string]*ledger.Flows, uidsByKey map[string][]st
 		}
 		bond := snapshot.Bond{Nominal: series.Merge(nominals...), NKD: series.Merge(nkds...)}
 		if currency != base {
+			rate := func(day time.Time) (decimal.Decimal, error) { return rates.Rate(currency, day) }
 			var err error
-			if bond.Nominal, err = rates.Convert(bond.Nominal, currency); err != nil {
+			if bond.Nominal, err = convertHistory(bond.Nominal, f.History, rate); err != nil {
 				return nil, fmt.Errorf("bond %s nominal in %s: %w", uid, currency, err)
 			}
-			if bond.NKD, err = rates.Convert(bond.NKD, currency); err != nil {
+			if bond.NKD, err = convertHistory(bond.NKD, f.History, rate); err != nil {
 				return nil, fmt.Errorf("bond %s accrued interest in %s: %w", uid, currency, err)
 			}
 		}

@@ -6,12 +6,10 @@ data/*.db*
 data/logs/
 
 # Локальные заметки
-CLAUDE.md
 docs/packages.md
-how-we-work.md
-fireball-v2-plan-2.md
 fireball-broker-findings.md
-series.csv
+VISION.md
+STRATEGY.md
 
 # macOS
 .DS_Store
