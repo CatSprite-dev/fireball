@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -87,12 +88,17 @@ func (s *PortfolioService) run(ctx context.Context, resync bool) {
 		if err != nil {
 			s.logger.Warn("sync failed, using stored data", "resync", resync, "error", err)
 		}
+		result := classify(err)
 		s.setStep(load.StepRead)
-		if err := s.publish(ctx); err != nil {
-			s.logger.Error("read failed", "error", err)
+		if readErr := s.publish(ctx); readErr != nil {
+			s.logger.Error("read failed", "error", readErr)
+			var unsupported *load.UnsupportedError
+			if result.Result == SyncOK && !errors.As(readErr, &unsupported) {
+				result = syncResult{Result: SyncError, Error: "Не удалось собрать данные портфеля"}
+			}
 		}
 		s.statusMu.Lock()
-		s.status = classify(err)
+		s.status = result
 		s.statusMu.Unlock()
 		resync = false
 		if !s.again.Load() {

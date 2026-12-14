@@ -34,5 +34,5 @@ export function syncFailure(st: SyncStatus): string {
     case 'unauthorized':
       return 'Не удалось скачать: брокер не принял токен.'
   }
-  return 'Брокер ответил ошибкой, попробуйте позже.'
+  return 'Не удалось обновить данные портфеля. Попробуйте ещё раз'
 }

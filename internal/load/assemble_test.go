@@ -1,6 +1,7 @@
 package load
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -8,8 +9,10 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/CatSprite-dev/fireball/v2/internal/convert"
+	"github.com/CatSprite-dev/fireball/v2/internal/fx"
 	"github.com/CatSprite-dev/fireball/v2/internal/ledger"
 	"github.com/CatSprite-dev/fireball/v2/internal/money"
+	"github.com/CatSprite-dev/fireball/v2/internal/series"
 	"github.com/CatSprite-dev/fireball/v2/internal/snapshot"
 	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
 )
@@ -265,5 +268,156 @@ func TestAssembleBondCurrencies(t *testing.T) {
 	_, err = assemble(book(all), noRate, accruedAll, "RUB", day(5))
 	if err == nil || !strings.Contains(err.Error(), "u-uid") {
 		t.Errorf("без курса: err = %v, want с u-uid", err)
+	}
+}
+
+func TestAssembleBondHistoryBeforeOwnership(t *testing.T) {
+	buyDay := time.Date(2020, time.February, 14, 0, 0, 0, 0, time.UTC)
+	windowStart := buyDay.AddDate(0, 0, -historyLead)
+	b := &book{
+		events: []ledger.Event{{
+			AccountID: "acc", OperationID: "buy", Date: buyDay.Add(10 * time.Hour), OperationKind: ledger.KindBuy,
+			AssetUID: "bond", InstrumentUID: "bond-uid", InstrumentKind: ledger.InstrumentBond, Quantity: decimal.NewFromInt(1),
+			Amount: money.Money{Currency: "RUB", Amount: decimal.NewFromInt(-62370)},
+		}},
+		cur: convert.Currencies{Exchange: map[string]convert.CurrencyInstrument{
+			"USD": {UID: "usd-tom", Nominal: decimal.NewFromInt(1)},
+		}},
+		bondCurrencies: map[string]string{"bond": "USD"},
+	}
+	candles := map[string][]tinvest.Candle{
+		"usd-tom":  {{Time: buyDay, Close: tinvest.Quotation{Units: "63"}}},
+		"bond-uid": {{Time: buyDay, Close: tinvest.Quotation{Units: "98"}}},
+	}
+
+	for _, tt := range []struct {
+		name, earlyNominal, earlyNKD string
+	}{
+		{name: "nominal", earlyNominal: "900", earlyNKD: "0"},
+		// Запись НКД брокера всегда несёт и номинал. Здесь номинал совпадает с номиналом в день покупки.
+		{name: "accrued_interest", earlyNominal: "1000", earlyNKD: "7"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			accrued := map[string][]tinvest.AccruedInterest{
+				"bond-uid": {
+					{Date: windowStart, Nominal: tinvest.Quotation{Units: tt.earlyNominal}, Value: tinvest.Quotation{Units: tt.earlyNKD}},
+					{Date: buyDay, Nominal: tinvest.Quotation{Units: "1000"}, Value: tinvest.Quotation{Units: "10"}},
+				},
+			}
+			d, err := assemble(b, candles, accrued, "RUB", buyDay)
+			if err != nil {
+				t.Fatalf("assemble: %v", err)
+			}
+			positions := ledger.ByInstrument(d.Portfolio.Events, d.Portfolio.Currencies.ByAsset)
+			rows, gaps := snapshot.Build(positions, d.Market.Prices, d.Market.Bonds, nil, "RUB", windowStart, buyDay)
+			if len(gaps) != 0 || len(rows) != 1 || !rows[0].Date.Equal(buyDay) {
+				t.Fatalf("строки %+v, пропуски %+v; want одну строку за %s без пропусков", rows, gaps, buyDay.Format(time.DateOnly))
+			}
+			row := rows[0]
+			if !row.Price.Value.Equal(decimal.NewFromInt(61740)) || !row.NKD.Equal(decimal.NewFromInt(630)) || !row.Value.Equal(decimal.NewFromInt(62370)) {
+				t.Errorf("цена %s, НКД %s, стоимость %s; want 61740, 630, 62370 RUB", row.Price.Value, row.NKD, row.Value)
+			}
+		})
+	}
+}
+
+func TestAssemblePriceHistory(t *testing.T) {
+	day := func(d int) time.Time { return time.Date(2020, time.February, d, 0, 0, 0, 0, time.UTC) }
+	candle := func(d int, close string) tinvest.Candle {
+		return tinvest.Candle{Time: day(d), Close: tinvest.Quotation{Units: close}}
+	}
+	rates := fx.New("RUB", map[string]series.Series{
+		"USD": {{Date: day(14), Value: decimal.NewFromInt(63)}},
+	})
+	instruments := map[string]tinvest.Instrument{
+		"usd": {Currency: "usd"}, "old": {Currency: "usd"}, "rub": {Currency: "rub"}, "unknown": {Currency: "xyz"},
+	}
+	for _, tt := range []struct {
+		name    string
+		uids    []string
+		buy     int
+		rub     []tinvest.Candle
+		wantErr error
+		want    int64
+	}{
+		// 13-го новая свеча USD без курса. Нельзя протянуть через неё старую цену из другого ряда.
+		{"stale_price", []string{"usd", "rub"}, 12, []tinvest.Candle{candle(12, "1000")}, fx.ErrNoRate, 0},
+		{"same_day_trade", []string{"usd"}, 13, nil, fx.ErrNoRate, 0},
+		{"same_day_lower_priority", []string{"usd", "rub"}, 13, []tinvest.Candle{candle(13, "1100")}, fx.ErrNoRate, 0},
+		{"same_day_higher_priority", []string{"rub", "usd"}, 13, []tinvest.Candle{candle(13, "1100")}, nil, 1100},
+		{"before_ownership", []string{"usd", "rub"}, 14, []tinvest.Candle{candle(12, "1000")}, nil, 2079},
+		{"later_trade_only", []string{"old"}, 14, nil, nil, 900},
+		{"no_history", []string{"usd"}, 0, nil, fx.ErrNoRate, 0},
+		{"unknown_currency", []string{"unknown", "usd"}, 14, nil, fx.ErrUnknownCurrency, 0},
+		{"unknown_currency_lower_priority", []string{"rub", "unknown"}, 14, []tinvest.Candle{candle(12, "1000")}, fx.ErrUnknownCurrency, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &ledger.Flows{Kind: ledger.InstrumentShare}
+			trades := map[string]series.Series{}
+			if tt.buy != 0 {
+				f.History = ledger.History{{Date: day(tt.buy), Quantity: decimal.NewFromInt(1)}}
+				trades["a"] = series.Series{{Date: day(tt.buy), Value: decimal.NewFromInt(900)}}
+			}
+			candles := map[string][]tinvest.Candle{
+				"usd": {candle(13, "32"), candle(14, "33")}, "old": {candle(13, "32")},
+				"rub": tt.rub, "unknown": {candle(12, "10")},
+			}
+			prices, err := assemblePrices(map[string]*ledger.Flows{"a": f}, map[string][]string{"a": tt.uids}, trades, rates, instruments, candles)
+			if tt.wantErr != nil {
+				uid := "usd"
+				if tt.wantErr == fx.ErrUnknownCurrency {
+					uid = "unknown"
+				}
+				if !errors.Is(err, tt.wantErr) || !strings.Contains(err.Error(), "prices "+uid+":") {
+					t.Fatalf("err = %v, want %v с uid %s", err, tt.wantErr, uid)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, ok := prices["a"].At(day(tt.buy))
+			if !ok || !p.Date.Equal(day(tt.buy)) || !p.Value.Equal(decimal.NewFromInt(tt.want)) {
+				t.Errorf("цена в день покупки = %+v, want %d", p, tt.want)
+			}
+			if _, ok := prices["a"].At(day(tt.buy - 1)); ok {
+				t.Error("график показывает цену до первой доступной котировки")
+			}
+		})
+	}
+}
+
+func TestAssembleBondLastPointBeforePurchase(t *testing.T) {
+	day := func(d int) time.Time { return time.Date(2020, time.February, d, 0, 0, 0, 0, time.UTC) }
+	positions := map[string]*ledger.Flows{"b": {
+		Kind: ledger.InstrumentBond, History: ledger.History{{Date: day(14), Quantity: decimal.NewFromInt(1)}},
+	}}
+	record := func(d int, nominal, nkd string) tinvest.AccruedInterest {
+		return tinvest.AccruedInterest{Date: day(d), Nominal: tinvest.Quotation{Units: nominal}, Value: tinvest.Quotation{Units: nkd}}
+	}
+	accrued := map[string][]tinvest.AccruedInterest{"uid": {record(12, "1100", "7"), record(13, "1000", "10"), record(15, "900", "11")}}
+	for _, firstRate := range []int{13, 14} {
+		rates := fx.New("RUB", map[string]series.Series{
+			"USD": {{Date: day(firstRate), Value: decimal.NewFromInt(62)}, {Date: day(15), Value: decimal.NewFromInt(64)}},
+		})
+		bonds, err := assembleBonds(positions, map[string][]string{"b": {"uid"}}, accrued, map[string]string{"b": "USD"}, rates, "RUB")
+		if firstRate == 14 {
+			// Курс в день покупки не заменяет курс на дату последнего номинала.
+			if !errors.Is(err, fx.ErrNoRate) || !strings.Contains(err.Error(), "2020-02-13") {
+				t.Errorf("err = %v, want отсутствие курса за 13 февраля", err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := bonds["b"]
+		if len(b.Nominal) != 2 || len(b.NKD) != 2 || !b.Nominal[0].Date.Equal(day(13)) || !b.NKD[0].Date.Equal(day(13)) {
+			t.Fatalf("ожидались парные записи с 13 февраля, got %+v", b)
+		}
+		price, nkd, ok := snapshot.BondPrice(series.Point{Date: day(14), Value: decimal.NewFromInt(98)}, b, day(14))
+		if !ok || !price.Value.Equal(decimal.NewFromInt(60760)) || !nkd.Equal(decimal.NewFromInt(620)) {
+			t.Errorf("цена %s, НКД %s, ok=%v, want 60760 и 620 RUB", price.Value, nkd, ok)
+		}
 	}
 }

@@ -216,6 +216,118 @@ func TestSyncStatusResult(t *testing.T) {
 	}
 }
 
+// Брокер ответил успешно, но собрать новый снимок не удалось. Без снимка итог
+// обновления определяет, останется ли на экране первой загрузки кнопка «Повторить».
+func TestSyncStatusReadFailure(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	readErr := errors.New("prices share: fx: no rate for date: USD on 2019-12-31")
+	for _, c := range []struct {
+		name     string
+		previous bool
+		resync   bool
+	}{
+		{"first_load", false, false},
+		{"previous_snapshot", true, false},
+		{"resync", true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			src := &fakeSource{connected: true, readErr: readErr}
+			s := NewPortfolioService(src, nil, "RUB", logger)
+			var previous *load.Data
+			var wantSyncedAt string
+			if c.previous {
+				previous = &load.Data{Portfolio: &load.Portfolio{}, SyncedAt: time.Date(2026, 11, 30, 9, 15, 0, 0, time.UTC)}
+				wantSyncedAt = previous.SyncedAt.Format(time.RFC3339)
+				s.data.Store(previous)
+			}
+			updated, failed := 0, 0
+			s.notify = func() { updated++ }
+			s.readFailed = func() { failed++ }
+			wantFailed := 1
+			switch {
+			case c.resync:
+				if !s.ResyncAll() {
+					t.Fatal("полная перезагрузка не запустилась")
+				}
+				waitIdle(t, s)
+			case c.previous:
+				s.refresh(ctx)
+			default:
+				s.start(ctx)
+				wantFailed = 2 // предварительное чтение при запуске и сборка после Sync
+			}
+			st := s.SyncStatus()
+			if st.Running || st.Step != "" || st.Result != SyncError || st.Error == "" || len(st.Unsupported) != 0 {
+				t.Errorf("после ошибки Read: %+v, want завершённое обновление с result=error и текстом ошибки", st)
+			}
+			if s.Ready() != c.previous || s.data.Load() != previous || st.SyncedAt != wantSyncedAt {
+				t.Errorf("изменился снимок: Ready=%v, SyncedAt=%q, want %v и %q", s.Ready(), st.SyncedAt, c.previous, wantSyncedAt)
+			}
+			if updated != 0 || failed != wantFailed {
+				t.Errorf("data:updated=%d, data:failed=%d, want 0 и %d", updated, failed, wantFailed)
+			}
+		})
+	}
+
+	t.Run("retry", func(t *testing.T) {
+		src := &fakeSource{connected: true, readErr: readErr, accounts: []string{"acc"}}
+		s := NewPortfolioService(src, nil, "RUB", logger)
+		updated := 0
+		s.notify = func() { updated++ }
+		s.refresh(ctx)
+		if s.Ready() || updated != 0 {
+			t.Fatal("первая попытка опубликовала данные при ошибке Read")
+		}
+		src.readErr = nil
+		if !s.Refresh() {
+			t.Fatal("повторное обновление не запустилось")
+		}
+		waitIdle(t, s)
+		st := s.SyncStatus()
+		if st.Result != SyncOK || st.Error != "" || !s.Ready() || updated != 1 || src.syncs != 2 || src.reads != 2 {
+			t.Errorf("после повтора: %+v, Ready=%v, data:updated=%d, Sync=%d, Read=%d", st, s.Ready(), updated, src.syncs, src.reads)
+		}
+	})
+
+	// Ошибка чтения пустой базы не должна скрывать причину сбоя Sync.
+	for _, c := range []struct {
+		name   string
+		err    error
+		result string
+		text   string
+	}{
+		{"unauthorized", &tinvest.APIError{StatusCode: http.StatusUnauthorized}, SyncUnauthorized, ""},
+		{"offline", &url.Error{Err: errors.New("network is unreachable")}, SyncOffline, ""},
+		{"certificate", &url.Error{Err: &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}}, SyncCertificate, ""},
+		{"sync_error", errors.New("sync accounts: database is locked"), SyncError, "sync accounts: database is locked"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			src := &fakeSource{syncErr: c.err, readErr: errors.New("no supported accounts")}
+			s := NewPortfolioService(src, nil, "RUB", logger)
+			s.refresh(ctx)
+			if st := s.SyncStatus(); src.reads != 1 || st.Result != c.result || st.Error != c.text {
+				t.Errorf("Read=%d, статус %+v, want 1 и %s %q", src.reads, st, c.result, c.text)
+			}
+		})
+	}
+
+	// При успешной перезагрузке окно должно перейти с ResyncScreen к списку операций.
+	t.Run("unsupported", func(t *testing.T) {
+		src := &fakeSource{connected: true, readErr: &load.UnsupportedError{Operations: []load.UnsupportedOperation{
+			{Type: "OPERATION_TYPE_INPUT_SECURITIES", Reason: load.ReasonUnknownType},
+		}}}
+		s := NewPortfolioService(src, nil, "RUB", logger)
+		if !s.ResyncAll() {
+			t.Fatal("полная перезагрузка не запустилась")
+		}
+		waitIdle(t, s)
+		if st := s.SyncStatus(); st.Result != SyncOK || st.Error != "" || len(st.Unsupported) != 1 || s.Ready() {
+			t.Errorf("после перезагрузки: %+v, Ready=%v, want ok со списком неподдерживаемых операций без данных", st, s.Ready())
+		}
+	})
+}
+
 // Новый токен, пока идёт обновление со старым: после него сразу ещё одно — уже с новым.
 func TestSetTokenDuringRefresh(t *testing.T) {
 	src := &gateSource{gate: make(chan struct{})}
