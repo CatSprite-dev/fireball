@@ -620,7 +620,7 @@ export interface Shadow {
 }
 
 /**
- * SyncStatus — состояние синхронизации для окна. Данные из базы показываются при любом итоге.
+ * SyncStatus — состояние синхронизации для окна. При смене набора счетов данные скрываются.
  */
 export interface SyncStatus {
     /**
@@ -634,7 +634,7 @@ export interface SyncStatus {
     "step": string;
 
     /**
-     * итог последней синхронизации в этом запуске: ok, offline, certificate, unauthorized, error; пусто — ещё не было
+     * итог последней синхронизации в этом запуске: ok, offline, certificate, unauthorized, accounts_changed, error; пусто — ещё не было
      */
     "result": string;
 

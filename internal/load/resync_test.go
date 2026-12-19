@@ -3,6 +3,7 @@ package load
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -115,4 +116,120 @@ func TestResync(t *testing.T) {
 func useTransport(l *Loader, transport http.RoundTripper) {
 	l.transport = transport
 	l.UseToken("token")
+}
+
+// После прерывания между сохранением токена и COMMIT новый токен может встретить старую базу.
+func TestSyncDoesNotMixAccounts(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "fireball.db"), logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.SaveAccounts(ctx, []store.Account{{ID: "old", Raw: []byte(`{"id":"old"}`)}}); err != nil {
+		t.Fatal(err)
+	}
+	l := New(st, "RUB", logger)
+	useTransport(l, resyncBroker(false))
+	var steps []string
+	_, err = l.Sync(ctx, func(step string) { steps = append(steps, step) })
+	accounts, readErr := st.Accounts(ctx)
+	if err == nil || !slices.Equal(steps, []string{StepAccounts}) || readErr != nil || len(accounts) != 1 || accounts[0].ID != "old" {
+		t.Fatalf("Sync: %v, шаги %v, счета %v (%v), want только шаг счетов с ошибкой и прежний счёт", err, steps, accounts, readErr)
+	}
+}
+
+func TestConnectReplaceAccounts(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "fireball.db"), logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, id := range []string{"old", "new"} {
+		raw, _ := json.Marshal(tinvest.Account{ID: id, Type: "ACCOUNT_TYPE_TINKOFF"})
+		if err := st.SaveAccounts(ctx, []store.Account{{ID: id, Raw: raw}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SaveTargets(ctx, id, []store.Target{{Key: "stock", UID: "uid", Weight: "100"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.SaveOperations(ctx, []store.Operation{{AccountID: "old", ID: "old-op", Raw: []byte("{}")}}); err != nil {
+		t.Fatal(err)
+	}
+	l := New(st, "RUB", logger)
+	useTransport(l, resyncBroker(false))
+	previous := l.api()
+	saved := 0
+	var saveErr error
+	save := func() (func() error, error) {
+		saved++
+		return nil, saveErr
+	}
+	checkOld := func() {
+		t.Helper()
+		accounts, err := st.Accounts(ctx)
+		if err != nil || len(accounts) != 2 || l.api() != previous {
+			t.Fatalf("прежние счета или клиент потеряны: %v", err)
+		}
+		targets, err := st.Targets(ctx)
+		if err != nil || len(targets) != 2 {
+			t.Fatalf("прежние цели потеряны: %v", err)
+		}
+		ops, err := st.Operations(ctx, "old")
+		if err != nil || len(ops) != 1 || ops[0].ID != "old-op" {
+			t.Fatalf("прежняя операция потеряна: %v", err)
+		}
+	}
+	code, err := l.Connect(ctx, "next", "", save)
+	if code == "" || err != nil || saved != 0 {
+		t.Fatalf("ожидалось подтверждение без сохранения: %v, записей %d", err, saved)
+	}
+	checkOld()
+	if retry, err := l.Connect(ctx, "next", "outdated", save); retry != code || err != nil || saved != 0 {
+		t.Fatalf("неверное подтверждение принято: %v", err)
+	}
+	l.transport = resyncBroker(true)
+	if _, err := l.Connect(ctx, "next", code, save); err == nil || !strings.Contains(err.Error(), "sync exchange") || saved != 0 {
+		t.Fatalf("сбой перекачки: %v, записей %d", err, saved)
+	}
+	checkOld()
+	l.transport = resyncBroker(false)
+	saveErr = errors.New("keychain unavailable")
+	if _, err := l.Connect(ctx, "next", code, save); !errors.Is(err, saveErr) || saved != 1 {
+		t.Fatalf("сбой сохранения: %v, записей %d", err, saved)
+	}
+	checkOld()
+	saveErr = nil
+	if retry, err := l.Connect(ctx, "next", code, save); err != nil || retry != "" || saved != 2 || l.api() == previous {
+		t.Fatalf("смена токена: %v, записей %d", err, saved)
+	}
+	accounts, err := st.Accounts(ctx)
+	if err != nil || len(accounts) != 1 || accounts[0].ID != "new" {
+		t.Fatalf("ожидался только новый счёт: %v", err)
+	}
+	targets, err := st.Targets(ctx)
+	if err != nil || len(targets) != 1 || targets[0].AccountID != "new" || targets[0].Weight != "100" {
+		t.Fatalf("цели оставшегося счёта: %v, %v", targets, err)
+	}
+	if ops, err := st.Operations(ctx, "old"); err != nil || len(ops) != 0 {
+		t.Fatalf("остались старые операции: %v, %v", ops, err)
+	}
+	if ops, err := st.Operations(ctx, "new"); err != nil || len(ops) != 1 || ops[0].ID != "new-op" {
+		t.Fatalf("не загрузились новые операции: %v, %v", ops, err)
+	}
+	// На том же наборе смена не требует перекачки. Сбой сохранения оставляет прежнего клиента.
+	previous = l.api()
+	l.transport = resyncBroker(true)
+	saveErr = errors.New("cannot save")
+	if _, err := l.Connect(ctx, "again", "", save); !errors.Is(err, saveErr) || l.api() != previous {
+		t.Fatalf("сбой записи на тех же счетах: %v", err)
+	}
+	saveErr = nil
+	if retry, err := l.Connect(ctx, "again", "", save); err != nil || retry != "" || saved != 4 || l.api() == previous {
+		t.Fatalf("перевыпуск токена: %v, записей %d", err, saved)
+	}
 }

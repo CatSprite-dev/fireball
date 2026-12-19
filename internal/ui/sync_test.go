@@ -83,8 +83,10 @@ func (f *gateSource) log() string {
 	defer f.mu.Unlock()
 	return strings.Join(f.calls, " ")
 }
-func (f *gateSource) Connect(context.Context, string) error { return nil }
-func (f *gateSource) Connected() bool                       { return true }
+func (f *gateSource) Connect(context.Context, string, string, func() (func() error, error)) (string, error) {
+	return "", nil
+}
+func (f *gateSource) Connected() bool { return true }
 func (f *gateSource) SaveTargets(context.Context, string, []load.Target) (bool, error) {
 	return f.needSync, nil
 }
@@ -96,7 +98,7 @@ func (f *gateSource) count() int {
 }
 
 func newGateService(src *gateSource) (*PortfolioService, chan struct{}) {
-	s := NewPortfolioService(src, func(string) error { return nil }, "RUB", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s := NewPortfolioService(src, nil, "RUB", slog.New(slog.NewTextHandler(io.Discard, nil)))
 	changed := make(chan struct{}, 100)
 	s.statusChanged = func() { changed <- struct{}{} }
 	return s, changed
@@ -338,10 +340,20 @@ func TestSetTokenDuringRefresh(t *testing.T) {
 	for src.count() == 0 {
 		time.Sleep(time.Millisecond)
 	}
-	if err := s.SetToken(context.Background(), "new-token"); err != nil {
-		t.Fatal(err)
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.SetToken(context.Background(), "new-token", "")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("смена токена до окончания предыдущей синхронизации: %v", err)
+	case <-time.After(20 * time.Millisecond):
 	}
 	close(src.gate)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
 	deadline := time.Now().Add(time.Second)
 	for src.count() < 2 || s.SyncStatus().Running {
 		if time.Now().After(deadline) {
@@ -391,5 +403,46 @@ func TestSyncStatusStep(t *testing.T) {
 				t.Errorf("после окончания %+v", st)
 			}
 		})
+	}
+}
+
+func TestRemovalExcludesWrites(t *testing.T) {
+	src := &gateSource{gate: make(chan struct{})}
+	s, _ := newGateService(src)
+	if !s.Refresh() {
+		t.Fatal("обновление не началось")
+	}
+	if _, ok := BeginExclusiveUserDataOperation(s); ok {
+		t.Fatal("удаление во время синхронизации")
+	}
+	close(src.gate)
+	waitIdle(t, s)
+	release, ok := BeginExclusiveUserDataOperation(s)
+	if !ok {
+		t.Fatal("удаление после синхронизации не разрешено")
+	}
+	if s.Refresh() || s.ResyncAll() {
+		t.Error("обновление во время удаления")
+	}
+	if _, err := s.SetToken(context.Background(), "test", ""); err == nil {
+		t.Error("смена токена во время удаления")
+	}
+	if err := s.SetTargets(context.Background(), "a", nil); err == nil {
+		t.Error("сохранение целей во время удаления")
+	}
+	release()
+	if !s.Refresh() {
+		t.Error("обновление после отмены удаления не началось")
+	}
+	waitIdle(t, s)
+}
+
+func TestAccountsChangedHidesSnapshot(t *testing.T) {
+	src := &gateSource{err: load.ErrAccountsChanged}
+	s, _ := newGateService(src)
+	s.data.Store(&load.Data{Portfolio: &load.Portfolio{}})
+	s.refresh(context.Background())
+	if s.Ready() || s.SyncStatus().Result != SyncAccountsChanged || src.log() != "sync" || s.Refresh() || s.ResyncAll() {
+		t.Fatal("при смене счетов остались доступны старый снимок или синхронизация")
 	}
 }

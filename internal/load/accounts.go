@@ -3,7 +3,9 @@ package load
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/CatSprite-dev/fireball/v2/internal/store"
 	"github.com/CatSprite-dev/fireball/v2/internal/tinvest"
@@ -13,6 +15,17 @@ var excludedAccountTypes = map[string]bool{
 	"ACCOUNT_TYPE_DFA": true,
 }
 
+var ErrAccountsChanged = errors.New("изменился состав доступных счетов, введите токен заново")
+
+func accountIDs(accounts []tinvest.Account) []string {
+	ids := make([]string, 0, len(accounts))
+	for _, a := range accounts {
+		ids = append(ids, a.ID)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
 // syncAccounts сохраняет в базу все счета брокера как есть, без фильтра.
 func (l *Loader) syncAccounts(ctx context.Context) error {
 	accounts, err := l.api().GetAccounts(ctx, tinvest.AccountStatusAll)
@@ -20,6 +33,18 @@ func (l *Loader) syncAccounts(ctx context.Context) error {
 		return fmt.Errorf("get accounts: %w", err)
 	}
 
+	// Перезапуск между записью токена и COMMIT может оставить прежнюю базу.
+	// Нельзя дописывать к ней другие счета и запрашивать старые с новым токеном.
+	previous, err := l.st.Accounts(ctx)
+	if err != nil {
+		return err
+	}
+	ids := accountIDs(accounts)
+	for _, a := range previous {
+		if _, found := slices.BinarySearch(ids, a.ID); !found {
+			return ErrAccountsChanged
+		}
+	}
 	rows := make([]store.Account, 0, len(accounts))
 	for _, acc := range accounts {
 		raw, err := json.Marshal(acc)

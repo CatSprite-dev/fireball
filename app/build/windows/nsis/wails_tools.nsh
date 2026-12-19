@@ -119,9 +119,7 @@ RequestExecutionLevel "${REQUEST_EXECUTION_LEVEL}"
     !endif
 !macroend
 
-!macro wails.writeUninstaller
-    WriteUninstaller "$INSTDIR\uninstall.exe"
-
+!macro wails.registerUninstaller
     SetRegView 64
     !if "${WAILS_INSTALL_SCOPE}" == "user"
         WriteRegStr HKCU "${UNINST_KEY}" "Publisher" "${INFO_COMPANYNAME}"

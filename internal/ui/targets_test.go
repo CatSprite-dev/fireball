@@ -46,8 +46,10 @@ func (f *slowSource) Read(context.Context) (*load.Data, error) {
 	}, nil
 }
 
-func (f *slowSource) Connect(context.Context, string) error { return nil }
-func (f *slowSource) Connected() bool                       { return true }
+func (f *slowSource) Connect(context.Context, string, string, func() (func() error, error)) (string, error) {
+	return "", nil
+}
+func (f *slowSource) Connected() bool { return true }
 
 func (f *slowSource) SaveTargets(_ context.Context, _ string, targets []load.Target) (bool, error) {
 	f.mu.Lock()
@@ -66,7 +68,7 @@ func (f *slowSource) SyncTargets(_ context.Context, accountID string) error {
 func TestSetTargetsDoesNotWaitRefresh(t *testing.T) {
 	ctx := context.Background()
 	src := &slowSource{syncGate: make(chan struct{}), readGate: make(chan struct{})}
-	s := NewPortfolioService(src, func(string) error { return nil }, "RUB", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s := NewPortfolioService(src, nil, "RUB", slog.New(slog.NewTextHandler(io.Discard, nil)))
 	updates := make(chan struct{}, 10)
 	s.notify = func() { updates <- struct{}{} }
 	wait := func(what string) {
@@ -139,7 +141,7 @@ func TestSetTargetsNeedSync(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			src := &fakeSource{accounts: []string{"acc"}, needSync: c.needSync, connected: c.connected}
-			s := NewPortfolioService(src, func(string) error { return nil }, "RUB", slog.New(slog.NewTextHandler(io.Discard, nil)))
+			s := NewPortfolioService(src, nil, "RUB", slog.New(slog.NewTextHandler(io.Discard, nil)))
 			updates := make(chan struct{}, 10)
 			s.notify = func() { updates <- struct{}{} }
 			if err := s.SetTargets(context.Background(), "acc", []TargetInput{{Key: "sber", UID: "sber-uid", Weight: "100"}}); err != nil {
@@ -164,7 +166,7 @@ func TestSetTargetsReadFailed(t *testing.T) {
 	for _, needSync := range []bool{false, true} {
 		t.Run(map[bool]string{false: "только сборка", true: "через обновление"}[needSync], func(t *testing.T) {
 			src := &fakeSource{accounts: []string{"acc"}, needSync: needSync, connected: true, readErr: errors.New("database is locked")}
-			s := NewPortfolioService(src, func(string) error { return nil }, "RUB", slog.New(slog.NewTextHandler(io.Discard, nil)))
+			s := NewPortfolioService(src, nil, "RUB", slog.New(slog.NewTextHandler(io.Discard, nil)))
 			updated, failed := make(chan struct{}, 10), make(chan struct{}, 10)
 			s.notify = func() { updated <- struct{}{} }
 			s.readFailed = func() { failed <- struct{}{} }

@@ -8,6 +8,7 @@ import type {SyncStatus} from '../bindings/github.com/CatSprite-dev/fireball/v2/
 // в источниках watch и по нему повторяют свои запросы. 0 — данных ещё нет: методы данных
 // не вызываются, окно показывает «Загружаю…».
 export const dataVersion = ref(0)
+export const columnsStorage = 'positions.columns.v3'
 
 // Подключён ли брокер: false — окно показывает ввод токена; null — пока не знаем.
 export const connected = ref<boolean | null>(null)

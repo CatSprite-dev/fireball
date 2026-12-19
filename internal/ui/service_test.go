@@ -31,12 +31,15 @@ type fakeSource struct {
 	reads      int
 }
 
-func (f *fakeSource) Connect(context.Context, string) error {
+func (f *fakeSource) Connect(_ context.Context, _, _ string, save func() (func() error, error)) (string, error) {
 	if f.connectErr != nil {
-		return f.connectErr
+		return "", f.connectErr
+	}
+	if _, err := save(); err != nil {
+		return "", err
 	}
 	f.connected = true
-	return nil
+	return "", nil
 }
 
 func (f *fakeSource) Connected() bool { return f.connected }
@@ -71,7 +74,7 @@ func (f *fakeSource) Read(context.Context) (*load.Data, error) {
 func TestServiceRefresh(t *testing.T) {
 	ctx := context.Background()
 	src := &fakeSource{accounts: []string{"a"}}
-	s := NewPortfolioService(src, func(string) error { return nil }, "RUB", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s := NewPortfolioService(src, nil, "RUB", slog.New(slog.NewTextHandler(io.Discard, nil)))
 	updates := 0
 	s.notify = func() { updates++ }
 
@@ -137,10 +140,10 @@ func TestSetToken(t *testing.T) {
 	for _, c := range checks {
 		src := &fakeSource{connectErr: c.err, accounts: []string{"a"}}
 		saved, updates := 0, 0
-		s := NewPortfolioService(src, func(string) error { saved++; return nil }, "RUB", logger)
+		s := NewPortfolioService(src, func(string) (func() error, error) { saved++; return nil, nil }, "RUB", logger)
 		s.notify = func() { updates++ }
 
-		err := s.SetToken(ctx, "secret-token")
+		_, err := s.SetToken(ctx, "secret-token", "")
 		if err == nil || err.Error() != c.want {
 			t.Errorf("%s: err = %v, want %q", c.name, err, c.want)
 		}
@@ -157,13 +160,13 @@ func TestSetToken(t *testing.T) {
 	t.Run("успех", func(t *testing.T) {
 		src := &fakeSource{accounts: []string{"a"}}
 		var saved string
-		s := NewPortfolioService(src, func(token string) error { saved = token; return nil }, "RUB", logger)
+		s := NewPortfolioService(src, func(token string) (func() error, error) { saved = token; return nil, nil }, "RUB", logger)
 		done := make(chan struct{}, 1)
 		s.notify = func() { done <- struct{}{} }
 
 		// ctx вызова отменяется сразу после ответа, как у окна: загрузка должна идти на своём.
 		callCtx, cancel := context.WithCancel(ctx)
-		if err := s.SetToken(callCtx, "secret-token"); err != nil {
+		if _, err := s.SetToken(callCtx, "secret-token", ""); err != nil {
 			t.Fatal(err)
 		}
 		cancel()
@@ -186,7 +189,7 @@ func TestSetToken(t *testing.T) {
 func TestServiceUnsupported(t *testing.T) {
 	ctx := context.Background()
 	src := &fakeSource{accounts: []string{"a"}}
-	s := NewPortfolioService(src, func(string) error { return nil }, "RUB", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s := NewPortfolioService(src, nil, "RUB", slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	s.refresh(ctx)
 	if !s.Ready() {
@@ -219,5 +222,14 @@ func TestServiceUnsupported(t *testing.T) {
 	s.refresh(ctx)
 	if !s.Ready() || len(s.SyncStatus().Unsupported) != 0 {
 		t.Errorf("после удачного Read: Ready %v, список %+v", s.Ready(), s.SyncStatus().Unsupported)
+	}
+}
+
+func TestStartWithoutVerifiedToken(t *testing.T) {
+	source := &fakeSource{accounts: []string{"old"}}
+	s := NewPortfolioService(source, nil, "RUB", slog.Default())
+	s.start(context.Background())
+	if s.Ready() || source.reads != 0 || source.syncs != 0 {
+		t.Fatal("прежняя история загружена до проверки токена")
 	}
 }

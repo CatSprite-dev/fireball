@@ -13,14 +13,21 @@ import (
 	"github.com/joho/godotenv"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
+	"github.com/wailsapp/wails/v3/pkg/updater"
 
 	"github.com/CatSprite-dev/fireball/v2/internal/keychain"
 	"github.com/CatSprite-dev/fireball/v2/internal/load"
+	"github.com/CatSprite-dev/fireball/v2/internal/logging"
 	"github.com/CatSprite-dev/fireball/v2/internal/store"
 	"github.com/CatSprite-dev/fireball/v2/internal/ui"
+	"github.com/CatSprite-dev/fireball/v2/internal/update"
+	"github.com/CatSprite-dev/fireball/v2/internal/userdata"
 )
 
 const baseCurrency = "RUB"
+
+// В релизной сборке значение задаёт Go-линкер.
+var appVersion = "0.0.0-dev"
 
 // Фронтенд из frontend/dist встраивается в бинарник.
 //
@@ -28,26 +35,35 @@ const baseCurrency = "RUB"
 var assets embed.FS
 
 func main() {
+	updater.HandleHelperMode()
 	os.Exit(start())
 }
 
 // start настраивает лог: stderr и файл logs/fireball.log рядом с базой. Файл не открылся — только stderr,
 // запуск не останавливается. Стандартный log (туда пишет WebView2) идёт туда же через slog.
 func start() int {
-	logger := newLogger(os.Stderr, slog.LevelInfo)
+	logger := logging.NewLogger(os.Stderr, slog.LevelInfo)
 	slog.SetDefault(logger)
+	unlock, err := store.LockUserData()
+	if err != nil {
+		logger.Error("fatal", "error", err)
+		return 1
+	}
+	defer unlock()
 	dbPath, err := prepare()
 	if err != nil {
 		logger.Error("fatal", "error", err)
 		return 1
 	}
-	dir := logDir(dbPath)
-	w, closeLog := withLogFile(os.Stderr, dir, logMaxSize)
+	dir := logging.Dir(dbPath)
+	w, closeLog := logging.WithFile(os.Stderr, dir, logging.MaxSize)
+	closeLog = sync.OnceFunc(closeLog)
 	defer closeLog()
-	logger = newLogger(w, slog.LevelInfo)
+	logger = logging.NewLogger(w, slog.LevelInfo)
 	slog.SetDefault(logger)
+	logger.Info("Fireball Outcome started", "version", appVersion)
 	// Wails на Info пишет строку на каждый файл фронтенда: ему только Warn и Error.
-	if err := run(logger, newLogger(w, slog.LevelWarn), dbPath, dir); err != nil {
+	if err := run(logger, logging.NewLogger(w, slog.LevelWarn), dbPath, dir, closeLog); err != nil {
 		logger.Error("fatal", "error", err)
 		return 1
 	}
@@ -64,7 +80,7 @@ func prepare() (string, error) {
 	return store.Path()
 }
 
-func run(logger, wailsLogger *slog.Logger, dbPath, logDir string) error {
+func run(logger, wailsLogger *slog.Logger, dbPath, logDir string, closeLog func()) error {
 	// В пути имя пользователя: только на уровне Debug.
 	logger.Debug("db path", "path", dbPath)
 
@@ -79,39 +95,61 @@ func run(logger, wailsLogger *slog.Logger, dbPath, logDir string) error {
 	if err != nil {
 		return fmt.Errorf("open store: %w", err)
 	}
-	defer st.Close()
+	closeStore := sync.OnceFunc(func() {
+		if err := st.Close(); err != nil {
+			logger.Warn("could not close portfolio database")
+		}
+	})
+	defer closeStore()
 
 	// Токен для разработки берётся из .env и в хранилище не пишется; иначе — из системного хранилища.
-	// Нет токена — окно покажет ввод токена, данные из базы читаются и без него.
+	// После прерванной смены токена сначала нужна проверка доступных счетов.
 	loader := load.New(st, baseCurrency, logger)
+	pending, err := st.TokenChangePending(ctx)
+	if err != nil {
+		return fmt.Errorf("check token change: %w", err)
+	}
 	token := os.Getenv("T_INVEST_TOKEN_ALL")
-	if token == "" {
+	if token == "" && !pending {
 		saved, err := keychain.Load()
 		if err != nil && !errors.Is(err, keychain.ErrNotFound) {
 			logger.Warn("token not loaded from keychain", "error", err)
 		}
 		token = saved
 	}
-	if token != "" {
+	if token != "" && !pending {
 		loader.UseToken(token)
 	}
 
+	portfolio := ui.NewPortfolioService(loader, userdata.ReplaceToken, baseCurrency, logger)
+	updates := update.NewService(func() (func(), bool) { return ui.BeginExclusiveUserDataOperation(portfolio) })
 	app := application.New(application.Options{
 		Name:        "Fireball Outcome",
 		Description: "Честный учёт инвестиций для клиентов Т-Инвестиций",
 		Logger:      wailsLogger,
 		Services: []application.Service{
-			application.NewService(ui.NewPortfolioService(loader, keychain.Save, baseCurrency, logger)),
+			application.NewService(portfolio),
+			application.NewService(updates),
+			application.NewService(userdata.NewDataService(portfolio, dbPath, st, closeLog)),
 			application.NewService(&LogService{dir: logDir}),
 		},
 		Assets: application.AssetOptions{
 			Handler:    application.AssetFileServerFS(assets),
 			Middleware: logos(st, logger),
 		},
+		OnShutdown: func() {
+			// Cocoa может завершить процесс, не вернув управление из app.Run.
+			if update.RestartRequested(updates) {
+				closeStore()
+				closeLog()
+			}
+		},
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
 	})
+
+	configureUpdates(updates, app, logger)
 
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title: "Fireball Outcome",

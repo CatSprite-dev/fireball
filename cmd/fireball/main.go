@@ -28,6 +28,11 @@ func main() {
 }
 
 func run(logger *slog.Logger) error {
+	unlock, err := store.LockUserData()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if _, err := os.Stat(".env"); err == nil {
 		if err := godotenv.Load(); err != nil {
 			return fmt.Errorf("load .env: %w", err)

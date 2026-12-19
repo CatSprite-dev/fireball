@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import {ref} from 'vue'
 import {PortfolioService} from '../../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
-import {errorText} from '../data'
+import {errorText, syncStatus} from '../data'
 
 // Ввод токена брокера. Токен уходит в Go и обратно в окно не возвращается.
 // cancelable — смена токена из настроек или полосы «токен не принят»: «Отмена» возвращает назад.
 defineProps<{cancelable?: boolean}>()
-const emit = defineEmits<{connected: []; cancel: []}>()
+const emit = defineEmits<{connected: []; cancel: []; settings: []}>()
 
 const token = ref('')
+const confirmation = ref('')
 const busy = ref(false)
 const error = ref('')
 
@@ -18,10 +19,12 @@ async function connect() {
   busy.value = true
   error.value = ''
   try {
-    await PortfolioService.SetToken(value)
+    confirmation.value = await PortfolioService.SetToken(value, confirmation.value)
+    if (confirmation.value) return
     token.value = ''
     emit('connected')
   } catch (e) {
+    confirmation.value = ''
     error.value = errorText(e)
   } finally {
     busy.value = false
@@ -42,8 +45,14 @@ async function connect() {
 
     <form class="card" @submit.prevent="connect">
       <h1>Подключите Т-Инвестиции</h1>
-      <p class="muted">Fireball читает данные брокера по токену T-Invest API.</p>
-      <ol class="steps muted">
+      <p v-if="syncStatus?.result === 'accounts_changed'" class="muted">Часть сохранённых счетов недоступна. Введите токен заново, чтобы проверить состав счетов.</p>
+      <p v-else class="muted">Fireball читает данные брокера по токену T-Invest API.</p>
+      <p v-if="confirmation" role="alert">
+        Доступен другой набор счетов. Fireball скачает данные заново и заменит прежнюю историю.
+        Для счетов, которых больше нет в списке, будут удалены и цели «Пропорций».
+        Если хотите сохранить прежние данные, не подтверждайте замену.
+      </p>
+      <ol v-else class="steps muted">
         <li>Откройте сайт Т-Инвестиций и войдите в аккаунт.</li>
         <li>
           Перейдите в «Настройки» и промотайте в самый низ, до блока «Токены T-Bank Invest API».
@@ -64,6 +73,7 @@ async function connect() {
       <input
         id="token"
         v-model="token"
+        @input="confirmation = ''"
         type="password"
         autocomplete="off"
         spellcheck="false"
@@ -74,9 +84,12 @@ async function connect() {
       <p id="token-error" class="error" role="alert">{{ error }}</p>
 
       <button type="submit" class="connect" :disabled="busy || !token.trim()">
-        {{ busy ? 'Проверяю…' : 'Подключить' }}
+        {{ confirmation ? (busy ? 'Скачиваю данные…' : 'Заменить данные и подключить') : (busy ? 'Проверяю…' : 'Подключить') }}
       </button>
       <button v-if="cancelable" type="button" class="cancel" :disabled="busy" @click="emit('cancel')">Отмена</button>
+
+      <button v-else-if="confirmation" type="button" class="cancel" :disabled="busy" @click="confirmation = ''; token = ''">Отмена</button>
+      <button v-else type="button" class="cancel" :disabled="busy" @click="emit('settings')">Удалить данные</button>
 
       <p class="note muted">
         С токеном «Только просмотр» нельзя покупать, продавать и выводить деньги.

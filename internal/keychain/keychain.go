@@ -36,3 +36,28 @@ func Save(token string) error {
 	}
 	return nil
 }
+
+// Replace возвращает способ отменить запись, если транзакция SQLite не завершится.
+func Replace(token string) (restore func() error, err error) {
+	old, err := Load()
+	switch {
+	case errors.Is(err, ErrNotFound):
+		restore = Delete
+	case err != nil:
+		return nil, err
+	default:
+		restore = func() error { return Save(old) }
+	}
+	if err := Save(token); err != nil {
+		return nil, err
+	}
+	return restore, nil
+}
+
+// Delete удаляет только токен этого приложения. Повторная очистка безопасна.
+func Delete() error {
+	if err := keyring.Delete(service, key); err != nil && !errors.Is(err, keyring.ErrNotFound) {
+		return fmt.Errorf("delete token from keychain: %w", err)
+	}
+	return nil
+}
