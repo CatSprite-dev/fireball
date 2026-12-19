@@ -174,3 +174,75 @@ func TestRemoveTemp(t *testing.T) {
 		t.Errorf("повторный RemoveTemp: %v", err)
 	}
 }
+
+func TestReplaceFromTempRestoreOnCommitError(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := openTest(t)
+	fillBroker(t, s, "old")
+	tmp, err := s.OpenTemp(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fillBroker(t, tmp, "new")
+	if err := tmp.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restored := 0
+	err = s.ReplaceFromTempForToken(ctx, func() (func() error, error) {
+		cancel() // после записи во внешнее хранилище, до COMMIT
+		return func() error { restored++; return nil }, nil
+	})
+	if err == nil || restored != 1 {
+		t.Fatalf("COMMIT: %v, восстановлений %d, want ошибка и 1", err, restored)
+	}
+	for name, rows := range tables(t, s) {
+		if name != "targets" && !slices.Equal(rows, []string{"old"}) {
+			t.Errorf("%s: %v, want прежние данные", name, rows)
+		}
+	}
+}
+
+func TestTokenChangePendingAfterRestoreFailure(t *testing.T) {
+	s := openTest(t)
+	fillBroker(t, s, "old")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	tmp, err := s.OpenTemp(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fillBroker(t, tmp, "new")
+	if err := tmp.Close(); err != nil {
+		t.Fatal(err)
+	}
+	failure := errors.New("keychain locked")
+	err = s.ReplaceFromTempForToken(ctx, func() (func() error, error) {
+		cancel()
+		return func() error { return failure }, nil
+	})
+	if !errors.Is(err, failure) {
+		t.Fatalf("restore error lost: %v", err)
+	}
+	if got := tables(t, s)["accounts"]; !slices.Equal(got, []string{"old"}) {
+		t.Fatalf("accounts after rollback: %v", got)
+	}
+	// Новое подключение видит незавершённую смену даже после отката SQLite.
+	reopened, err := Open(context.Background(), s.path, s.logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if pending, err := reopened.TokenChangePending(context.Background()); err != nil || !pending {
+		t.Fatalf("missing marker: %v", err)
+	}
+	if err := reopened.ReplaceFromTemp(context.Background()); err == nil {
+		t.Fatal("перекачка без проверки токена сняла защиту")
+	}
+	if err := reopened.ConfirmToken(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := reopened.TokenChangePending(context.Background()); err != nil || pending {
+		t.Fatalf("marker remains: %v", err)
+	}
+}
