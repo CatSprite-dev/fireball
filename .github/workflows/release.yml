@@ -173,7 +173,7 @@ jobs:
     if: github.ref_type == 'tag'
     needs: [macos, windows]
     runs-on: ubuntu-latest
-    environment: release-signing
+    environment: release
     permissions:
       contents: read
     steps:
