@@ -5,10 +5,12 @@ package load
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -49,15 +51,54 @@ func (l *Loader) UseToken(token string) {
 	l.client.Store(l.newClient(token))
 }
 
-// Connect проверяет токен пробным запросом счетов и при успехе задаёт клиент брокера.
-// При ошибке прежний клиент (если был) остаётся.
-func (l *Loader) Connect(ctx context.Context, token string) error {
+// Connect возвращает код подтверждения, если изменился набор счетов.
+// Клиент меняется только после сохранения токена и успешного COMMIT.
+func (l *Loader) Connect(ctx context.Context, token, confirmation string, save func() (func() error, error)) (string, error) {
 	client := l.newClient(token)
-	if _, err := client.GetAccounts(ctx, tinvest.AccountStatusAll); err != nil {
-		return fmt.Errorf("check token: %w", err)
+	accounts, err := client.GetAccounts(ctx, tinvest.AccountStatusAll)
+	if err != nil {
+		return "", fmt.Errorf("check token: %w", err)
+	}
+	if len(filterAccounts(accounts)) == 0 {
+		return "", errors.New("нет доступных счетов")
+	}
+	old, err := l.readAccounts(ctx)
+	if err != nil {
+		return "", err
+	}
+	before, after := accountIDs(old), accountIDs(accounts)
+	if len(before) > 0 && !slices.Equal(before, after) {
+		// Подтверждение относится к обоим наборам, включая исчезающие счета.
+		code := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%q %q", before, after))))
+		if code != confirmation {
+			return code, nil
+		}
+		if err := l.resync(ctx, nil, client, after, save); err != nil {
+			return "", err
+		}
+	} else {
+		if confirmation != "" {
+			return "", ErrAccountsChanged
+		}
+		pending, err := l.st.TokenChangePending(ctx)
+		if err != nil {
+			return "", err
+		}
+		restore, err := save()
+		if err != nil {
+			return "", err
+		}
+		if pending {
+			if err := l.st.ConfirmToken(ctx); err != nil {
+				if restore != nil {
+					err = errors.Join(err, restore())
+				}
+				return "", err
+			}
+		}
 	}
 	l.client.Store(client)
-	return nil
+	return "", nil
 }
 
 // newClient — клиент брокера с токеном token, через transport, если он задан.

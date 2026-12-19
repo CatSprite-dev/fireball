@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -50,6 +51,9 @@ func (l *Loader) Sync(ctx context.Context, step func(name string)) (SyncReport, 
 			step(s.table)
 		}
 		err := s.sync(ctx)
+		if errors.Is(err, ErrAccountsChanged) {
+			return SyncReport{Failed: []error{err}}, err
+		}
 		if i == 0 && (IsNetworkError(err) || IsCertificateError(err)) {
 			err = fmt.Errorf("sync stopped after %s, broker unreachable (%s): %w", s.table, time.Since(start).Round(time.Millisecond), err)
 			return SyncReport{Failed: []error{err}}, err
@@ -100,8 +104,12 @@ type SyncReport struct {
 // Свечи и логотипы бумаг, которые есть только в целях, Resync не скачивает: целей во временной базе
 // нет. Их докачивает SyncTargets после Resync для каждого счёта из TargetAccounts.
 // step (может быть nil) — как в Sync: перед каждым шагом скачивания во временную базу.
-func (l *Loader) Resync(ctx context.Context, step func(name string)) (err error) {
-	if !l.Connected() {
+func (l *Loader) Resync(ctx context.Context, step func(name string)) error {
+	return l.resync(ctx, step, l.api(), nil, nil)
+}
+
+func (l *Loader) resync(ctx context.Context, step func(string), client *tinvest.Client, expected []string, save func() (func() error, error)) error {
+	if client == nil {
 		return ErrNoToken
 	}
 	start := time.Now()
@@ -110,14 +118,26 @@ func (l *Loader) Resync(ctx context.Context, step func(name string)) (err error)
 		return err
 	}
 	defer func() {
-		if removeErr := l.st.RemoveTemp(); removeErr != nil && err == nil {
-			err = removeErr
+		if removeErr := l.st.RemoveTemp(); removeErr != nil {
+			// После COMMIT ошибка очистки не должна отменить смену клиента.
+			l.logger.Warn("temp db not removed", "error", removeErr)
 		}
 	}()
 
 	fresh := New(tmp, l.base, l.logger)
-	fresh.client.Store(l.api())
+	fresh.client.Store(client)
 	report, syncErr := fresh.Sync(ctx, step)
+	if expected != nil && syncErr == nil && len(report.Failed) == 0 {
+		accounts, err := fresh.readAccounts(ctx)
+		if err != nil {
+			syncErr = err
+		} else if !slices.Equal(expected, accountIDs(accounts)) {
+			syncErr = ErrAccountsChanged
+		} else {
+			// До замены проверяем и сборку портфеля по новой истории.
+			_, syncErr = fresh.Read(ctx)
+		}
+	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close temp db: %w", err)
 	}
@@ -127,7 +147,7 @@ func (l *Loader) Resync(ctx context.Context, step func(name string)) (err error)
 	if len(report.Failed) > 0 {
 		return errors.Join(report.Failed...)
 	}
-	if err := l.st.ReplaceFromTemp(ctx); err != nil {
+	if err := l.st.ReplaceFromTempForToken(ctx, save); err != nil {
 		return err
 	}
 	l.logger.Info("resynced", "duration", time.Since(start))

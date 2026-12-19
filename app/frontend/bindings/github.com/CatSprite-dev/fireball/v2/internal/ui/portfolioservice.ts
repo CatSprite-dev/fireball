@@ -111,7 +111,7 @@ export function Search(accountID: string, query: string): $CancellablePromise<$m
 /**
  * SetTargets сохраняет цели счёта accountID целиком, в их порядке, и в фоне собирает новые данные — окно
  * получит data:updated. Если добавлена бумага, цены которой обычное обновление не обновляет (needSync
- * из SaveTargets), и брокер подключён, запускается обычное обновление (как в SetToken: если оно уже идёт,
+ * из SaveTargets), и брокер подключён, запускается обычное обновление (если оно уже идёт,
  * после него ещё одно) — так цены всех целей одного возраста. Иначе только сборка без сети:
  * без брокера у новой бумаги «нет цены». Каждая доля — от 0 до 100; сумма не проверяется: человек может
  * быть в середине ввода. Ошибка — текстом для окна. Обычное обновление не ждёт.
@@ -121,11 +121,11 @@ export function SetTargets(accountID: string, targets: $models.TargetInput[] | n
 }
 
 /**
- * SetToken проверяет токен у брокера, сохраняет его и запускает загрузку в фоне.
- * Ошибка — понятным текстом для окна; токен в ней не встречается.
+ * SetToken возвращает непустой код, если требуется подтвердить замену счетов.
+ * Повторный вызов с этим кодом ждёт полной перекачки, обычный запускает Sync в фоне.
  */
-export function SetToken(token: string): $CancellablePromise<void> {
-    return $Call.ByID(2815472559, token);
+export function SetToken(token: string, confirmation: string): $CancellablePromise<string> {
+    return $Call.ByID(2815472559, token, confirmation);
 }
 
 /**

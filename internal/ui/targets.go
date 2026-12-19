@@ -35,36 +35,51 @@ type Target struct {
 
 // SetTargets сохраняет цели счёта accountID целиком, в их порядке, и в фоне собирает новые данные — окно
 // получит data:updated. Если добавлена бумага, цены которой обычное обновление не обновляет (needSync
-// из SaveTargets), и брокер подключён, запускается обычное обновление (как в SetToken: если оно уже идёт,
+// из SaveTargets), и брокер подключён, запускается обычное обновление (если оно уже идёт,
 // после него ещё одно) — так цены всех целей одного возраста. Иначе только сборка без сети:
 // без брокера у новой бумаги «нет цены». Каждая доля — от 0 до 100; сумма не проверяется: человек может
 // быть в середине ввода. Ошибка — текстом для окна. Обычное обновление не ждёт.
 func (s *PortfolioService) SetTargets(ctx context.Context, accountID string, targets []TargetInput) error {
+	if !s.work.TryRLock() {
+		return errors.New("Идёт смена токена или удаление данных")
+	}
+	needSync, err := s.saveTargets(ctx, accountID, targets)
+	if err != nil {
+		s.work.RUnlock()
+		return err
+	}
+	// Блокировку передаём фоновой сборке, чтобы старые данные не вернулись после смены токена.
+	go func(ctx context.Context) {
+		defer s.work.RUnlock()
+		if needSync && s.source.Connected() {
+			s.again.Store(true)
+			s.refresh(ctx)
+		} else if err := s.publish(ctx); err != nil {
+			s.logger.Error("read failed", "error", err)
+		}
+	}(s.background())
+	return nil
+}
+
+func (s *PortfolioService) saveTargets(ctx context.Context, accountID string, targets []TargetInput) (bool, error) {
+	if s.accountsChanged.Load() {
+		return false, load.ErrAccountsChanged
+	}
 	list, err := checkTargets(targets)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if d := s.data.Load(); d != nil {
 		if !slices.ContainsFunc(d.Portfolio.Accounts, func(a load.Account) bool { return a.Account.ID == accountID }) {
-			return errors.New("Нет такого счёта")
+			return false, errors.New("Нет такого счёта")
 		}
 	}
 	needSync, err := s.source.SaveTargets(ctx, accountID, list)
 	if err != nil {
 		s.logger.Error("save targets failed", "error", err)
-		return errors.New("Не удалось сохранить цели")
+		return false, errors.New("Не удалось сохранить цели")
 	}
-	if needSync && s.source.Connected() {
-		s.again.Store(true)
-		go s.refresh(s.background())
-		return nil
-	}
-	go func(ctx context.Context) {
-		if err := s.publish(ctx); err != nil {
-			s.logger.Error("read failed", "error", err)
-		}
-	}(s.background())
-	return nil
+	return needSync, nil
 }
 
 // checkTargets — цели для базы: доля числом от 0 до 100 с точкой, одна цель на бумагу.

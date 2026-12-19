@@ -1,4 +1,4 @@
-package main
+package logging
 
 import (
 	"bytes"
@@ -19,11 +19,11 @@ func (failWriter) Write(p []byte) (int, error) {
 
 func TestLogFileWrittenWhenStderrFails(t *testing.T) {
 	dir := t.TempDir()
-	w, closeLog := withLogFile(failWriter{}, dir, logMaxSize)
-	newLogger(w, slog.LevelInfo).Info("hello")
+	w, closeLog := WithFile(failWriter{}, dir, MaxSize)
+	NewLogger(w, slog.LevelInfo).Info("hello")
 	closeLog()
 
-	data, err := os.ReadFile(filepath.Join(dir, logName))
+	data, err := os.ReadFile(filepath.Join(dir, Filename))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,19 +34,19 @@ func TestLogFileWrittenWhenStderrFails(t *testing.T) {
 
 func TestLogDir(t *testing.T) {
 	db := filepath.Join("data", "Fireball Outcome", "fireball.db")
-	if got, want := logDir(db), filepath.Join("data", "Fireball Outcome", "logs"); got != want {
-		t.Errorf("logDir = %q, want %q", got, want)
+	if got, want := Dir(db), filepath.Join("data", "Fireball Outcome", "logs"); got != want {
+		t.Errorf("Dir = %q, want %q", got, want)
 	}
 }
 
 func TestOpenLogWrites(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "logs")
 	var stderr bytes.Buffer
-	w, closeLog := withLogFile(&stderr, dir, logMaxSize)
-	newLogger(w, slog.LevelInfo).Info("sync done", "accounts", 3)
+	w, closeLog := WithFile(&stderr, dir, MaxSize)
+	NewLogger(w, slog.LevelInfo).Info("sync done", "accounts", 3)
 	closeLog()
 
-	got, err := os.ReadFile(filepath.Join(dir, logName))
+	got, err := os.ReadFile(filepath.Join(dir, Filename))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,11 +60,11 @@ func TestOpenLogWrites(t *testing.T) {
 
 func TestOpenLogAppends(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, logName)
+	path := filepath.Join(dir, Filename)
 	if err := os.WriteFile(path, []byte("old\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f, err := openLog(dir, logMaxSize)
+	f, err := openLog(dir, MaxSize)
 	if err != nil {
 		t.Fatalf("openLog: %v", err)
 	}
@@ -81,7 +81,7 @@ func TestOpenLogAppends(t *testing.T) {
 
 func TestOpenLogRotates(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, logName)
+	path := filepath.Join(dir, Filename)
 	if err := os.WriteFile(path, []byte("0123456789"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestOpenLogUnavailableDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	f, err := openLog(blocked, logMaxSize)
+	f, err := openLog(blocked, MaxSize)
 	if err == nil {
 		f.Close()
 		t.Fatal("want error when log dir is a file")
@@ -126,8 +126,8 @@ func TestOpenLogUnavailableDir(t *testing.T) {
 	}
 
 	var stderr bytes.Buffer
-	w, closeLog := withLogFile(&stderr, blocked, logMaxSize)
-	newLogger(w, slog.LevelInfo).Info("sync done")
+	w, closeLog := WithFile(&stderr, blocked, MaxSize)
+	NewLogger(w, slog.LevelInfo).Info("sync done")
 	closeLog()
 	lines := strings.Split(strings.TrimSpace(stderr.String()), "\n")
 	if len(lines) != 2 || !strings.Contains(lines[0], "level=WARN msg=\"log file not opened\"") ||
@@ -139,15 +139,15 @@ func TestOpenLogUnavailableDir(t *testing.T) {
 func TestStandardLogToFile(t *testing.T) {
 	dir := t.TempDir()
 	var stderr bytes.Buffer
-	w, closeLog := withLogFile(&stderr, dir, logMaxSize)
+	w, closeLog := WithFile(&stderr, dir, MaxSize)
 	orig := slog.Default()
-	slog.SetDefault(newLogger(w, slog.LevelInfo))
+	slog.SetDefault(NewLogger(w, slog.LevelInfo))
 	t.Cleanup(func() { slog.SetDefault(orig) })
 
 	log.Printf("[WebView2] Environment created successfully\n")
 	closeLog()
 
-	got, _ := os.ReadFile(filepath.Join(dir, logName))
+	got, _ := os.ReadFile(filepath.Join(dir, Filename))
 	if !strings.Contains(string(got), `level=INFO msg="[WebView2] Environment created successfully"`) {
 		t.Errorf("log file = %q", got)
 	}
@@ -156,13 +156,13 @@ func TestStandardLogToFile(t *testing.T) {
 func TestWailsLoggerWarnOnly(t *testing.T) {
 	dir := t.TempDir()
 	var stderr bytes.Buffer
-	w, closeLog := withLogFile(&stderr, dir, logMaxSize)
-	wails := newLogger(w, slog.LevelWarn)
+	w, closeLog := WithFile(&stderr, dir, MaxSize)
+	wails := NewLogger(w, slog.LevelWarn)
 	wails.Info("[AssetFileServerFS] Handling request", "url", "/assets/index.js")
 	wails.Error("window error")
 	closeLog()
 
-	got, _ := os.ReadFile(filepath.Join(dir, logName))
+	got, _ := os.ReadFile(filepath.Join(dir, Filename))
 	if strings.Contains(string(got), "Handling request") || !strings.Contains(string(got), `level=ERROR msg="window error"`) {
 		t.Errorf("log file = %q, want only the error", got)
 	}

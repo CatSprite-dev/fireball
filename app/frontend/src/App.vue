@@ -9,6 +9,7 @@ import SettingsPanel from './components/SettingsPanel.vue'
 import ResyncScreen from './components/ResyncScreen.vue'
 import FirstLoadScreen from './components/FirstLoadScreen.vue'
 import UnsupportedScreen from './components/UnsupportedScreen.vue'
+import UpdateNotice from './components/UpdateNotice.vue'
 import {PortfolioService} from '../bindings/github.com/CatSprite-dev/fireball/v2/internal/ui'
 import {dateOf, dateTime, day} from './format'
 import {connected, dataVersion, syncStatus} from './data'
@@ -101,6 +102,20 @@ onBeforeUnmount(() => resize.disconnect())
 // Смена токена из настроек или полосы «токен не принят»: тот же экран ввода, с «Отменой».
 const changingToken = ref(false)
 const settings = ref(false)
+const updateNotice = ref<InstanceType<typeof UpdateNotice> | null>(null)
+const updateInProgress = ref(false)
+function checkUpdates() {
+  settings.value = false
+  void updateNotice.value?.check()
+}
+// Новый снимок может прийти ещё до завершения SetToken. Держим форму до ответа.
+watch(() => syncStatus.value?.result, result => {
+  if (result === 'accounts_changed') {
+    connected.value = false
+    dataVersion.value = 0
+  }
+}, {immediate: true})
+const needsToken = computed(() => connected.value === false)
 function changeToken() {
   settings.value = false
   changingToken.value = true
@@ -119,8 +134,16 @@ const firstLoad = computed(() => {
   return dataVersion.value === 0 && !resyncing.value && !unsupported.value && !!st && (st.running || (st.result !== '' && st.result !== 'ok'))
 })
 // Пока на окне заглушка, остальное недоступно.
-const covered = computed(() => resyncing.value || firstLoad.value || unsupported.value)
-function tokenAccepted() {
+const covered = computed(() => settings.value || resyncing.value || firstLoad.value || unsupported.value)
+async function tokenAccepted() {
+  // После замены базы сборка нового снимка могла завершиться ошибкой.
+  // Не затираем data:updated, пришедшее во время запроса Ready.
+  const version = dataVersion.value
+  const ready = await PortfolioService.Ready().catch(() => null)
+  if (version === dataVersion.value && ready !== null) dataVersion.value = ready ? Math.max(version, 1) : 0
+  accountIDs.value = null
+  accountsLabel.value = ''
+  asOf.value = ''
   connected.value = true
   changingToken.value = false
 }
@@ -132,8 +155,9 @@ function refresh() {
 </script>
 
 <template>
+  <div :inert="updateInProgress">
   <!-- Брокер не подключён — вместо окна ввод токена. -->
-  <TokenScreen v-if="connected === false || changingToken" :cancelable="changingToken" @connected="tokenAccepted" @cancel="changingToken = false" />
+  <TokenScreen v-if="needsToken || changingToken" :inert="settings" :cancelable="changingToken && !needsToken" @settings="settings = true" @connected="tokenAccepted" @cancel="changingToken = false" />
   <template v-else>
   <!-- Идёт синхронизация: тонкая полоса сверху на всю ширину, ничего не перекрывает и не сдвигает. -->
   <div v-if="syncStatus?.running" class="progress" aria-hidden="true"><span></span></div>
@@ -215,11 +239,13 @@ function refresh() {
     </KeepAlive>
     <div v-if="tab === 'Как считается'" class="empty">Раздел «{{ tab }}» пока не готов.</div>
   </main>
-  <SettingsPanel v-if="settings" @close="settings = false" @change-token="changeToken" @resync="resync" />
   <ResyncScreen v-if="resyncing" @done="resyncing = false" />
   <FirstLoadScreen v-if="firstLoad" @change-token="changeToken" />
   <UnsupportedScreen v-if="unsupported" @settings="settings = true" />
   </template>
+  <SettingsPanel v-if="settings" :removalOnly="needsToken" @close="settings = false" @change-token="changeToken" @resync="resync" @check-updates="checkUpdates" />
+  </div>
+  <UpdateNotice ref="updateNotice" :masked="settings" :blocked="resyncing || changingToken || !!syncStatus?.running" @busy="updateInProgress = $event" />
 </template>
 
 <style scoped>

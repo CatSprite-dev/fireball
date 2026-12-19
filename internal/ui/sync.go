@@ -11,11 +11,12 @@ import (
 
 // Итог синхронизации с брокером.
 const (
-	SyncOK           = "ok"
-	SyncOffline      = "offline"      // нет связи с брокером
-	SyncCertificate  = "certificate"  // сертификат сервера брокера не прошёл проверку
-	SyncUnauthorized = "unauthorized" // брокер не принял токен (401 или 403)
-	SyncError        = "error"        // другая ошибка
+	SyncOK              = "ok"
+	SyncAccountsChanged = "accounts_changed"
+	SyncOffline         = "offline"      // нет связи с брокером
+	SyncCertificate     = "certificate"  // сертификат сервера брокера не прошёл проверку
+	SyncUnauthorized    = "unauthorized" // брокер не принял токен (401 или 403)
+	SyncError           = "error"        // другая ошибка
 )
 
 // syncResult — итог последней синхронизации в этом запуске: Result — один из Sync*, пусто — ещё не было.
@@ -24,11 +25,11 @@ type syncResult struct {
 	Error  string
 }
 
-// SyncStatus — состояние синхронизации для окна. Данные из базы показываются при любом итоге.
+// SyncStatus — состояние синхронизации для окна. При смене набора счетов данные скрываются.
 type SyncStatus struct {
 	Running  bool   `json:"running"`  // обновление идёт
 	Step     string `json:"step"`     // шаг идущего обновления: load.StepAccounts … load.StepRead; пусто — не идёт
-	Result   string `json:"result"`   // итог последней синхронизации в этом запуске: ok, offline, certificate, unauthorized, error; пусто — ещё не было
+	Result   string `json:"result"`   // итог последней синхронизации в этом запуске: ok, offline, certificate, unauthorized, accounts_changed, error; пусто — ещё не было
 	Error    string `json:"error"`    // для error — кратко, первая строка ошибки
 	SyncedAt string `json:"syncedAt"` // начало последней удачной синхронизации, RFC 3339; пусто — её ещё не было
 	// Unsupported — операции, которые Fireball не умеет считать, по типам. Не пусто — данных у окна нет,
@@ -59,18 +60,25 @@ func (s *PortfolioService) ResyncAll() bool { return s.begin(true) }
 
 // begin занимает обновление и запускает его в фоне; false — оно уже идёт или брокер не подключён.
 func (s *PortfolioService) begin(resync bool) bool {
-	if !s.source.Connected() || !s.syncing.CompareAndSwap(false, true) {
+	if !s.work.TryRLock() {
+		return false
+	}
+	if s.accountsChanged.Load() || !s.source.Connected() || !s.syncing.CompareAndSwap(false, true) {
+		s.work.RUnlock()
 		return false
 	}
 	s.statusChanged()
-	go s.run(s.background(), resync)
+	go func() {
+		defer s.work.RUnlock()
+		s.run(s.background(), resync)
+	}()
 	return true
 }
 
 // refresh — обновление в этой горутине: если другое уже идёт, ничего не делает (а again, если поднят,
 // подхватит то обновление по окончании).
 func (s *PortfolioService) refresh(ctx context.Context) {
-	if !s.syncing.CompareAndSwap(false, true) {
+	if s.accountsChanged.Load() || !s.syncing.CompareAndSwap(false, true) {
 		return
 	}
 	s.statusChanged()
@@ -80,7 +88,7 @@ func (s *PortfolioService) refresh(ctx context.Context) {
 // run — занятое обновление: синхронизация (при resync — полная перекачка) и новые данные. Если
 // синхронизация не удалась, данные собираются из того, что есть в базе; если собрать не удалось —
 // остаются старые (кроме операций, которые не посчитать: см. publish).
-// Пока шло обновление, мог прийти новый токен (again) — тогда сразу ещё одно, обычное.
+// Пока шло обновление, могли измениться цели (again) — тогда сразу ещё одно, обычное.
 func (s *PortfolioService) run(ctx context.Context, resync bool) {
 	for {
 		s.again.Store(false)
@@ -90,7 +98,15 @@ func (s *PortfolioService) run(ctx context.Context, resync bool) {
 		}
 		result := classify(err)
 		s.setStep(load.StepRead)
-		if readErr := s.publish(ctx); readErr != nil {
+		if errors.Is(err, load.ErrAccountsChanged) {
+			s.publishing.Lock()
+			s.accountsChanged.Store(true)
+			s.data.Store(nil)
+			s.setUnsupported(nil)
+			s.publishing.Unlock()
+			s.again.Store(false)
+			result = syncResult{Result: SyncAccountsChanged}
+		} else if readErr := s.publish(ctx); readErr != nil {
 			s.logger.Error("read failed", "error", readErr)
 			var unsupported *load.UnsupportedError
 			if result.Result == SyncOK && !errors.As(readErr, &unsupported) {
@@ -101,7 +117,7 @@ func (s *PortfolioService) run(ctx context.Context, resync bool) {
 		s.status = result
 		s.statusMu.Unlock()
 		resync = false
-		if !s.again.Load() {
+		if s.accountsChanged.Load() || !s.again.Load() {
 			break
 		}
 	}
@@ -127,6 +143,11 @@ func (s *PortfolioService) sync(ctx context.Context, resync bool) error {
 		return err
 	}
 	s.setStep(load.StepTargets)
+	s.syncTargets(ctx)
+	return nil
+}
+
+func (s *PortfolioService) syncTargets(ctx context.Context) {
 	accounts, err := s.source.TargetAccounts(ctx)
 	if err != nil {
 		s.logger.Warn("targets sync skipped, accounts with targets not read", "error", err)
@@ -136,7 +157,6 @@ func (s *PortfolioService) sync(ctx context.Context, resync bool) error {
 			s.logger.Warn("targets sync failed, using stored data", "error", err)
 		}
 	}
-	return nil
 }
 
 // setStep запоминает шаг идущего обновления; окно узнаёт о нём, только если шаг сменился.

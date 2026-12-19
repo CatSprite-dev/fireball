@@ -6,7 +6,7 @@ import HelpMark from '../HelpMark.vue'
 import SecurityAvatar from '../SecurityAvatar.vue'
 import {rub, signedPercent, signedRub, tone} from '../../format'
 import {currencySign} from '../../currency'
-import {dataVersion, errorText} from '../../data'
+import {columnsStorage, dataVersion, errorText} from '../../data'
 import {positionHelp} from '../../help'
 import {vTip} from '../../tip'
 
@@ -59,7 +59,6 @@ const optional = columns.filter(c => c.key !== 'ticker')
 // Выбор колонок запоминается в localStorage: список включённых ключей. Не прочиталось или не то
 // внутри — набор по умолчанию; незнакомые ключи пропускаются, колонки не из списка выключены.
 // v3: в набор по умолчанию добавились Количество, Средняя цена и Цена, прежний выбор не переносится.
-const columnsStorage = 'positions.columns.v3'
 function defaultColumns(): ColumnKey[] {
   return optional.filter(c => c.on).map(c => c.key)
 }
