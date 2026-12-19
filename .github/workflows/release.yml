@@ -1,5 +1,5 @@
 # Сборка Fireball Outcome для macOS и Windows.
-# По тегу v* подписанные артефакты обновления и ручные установщики кладутся в черновик.
+# По тегу v* релиз публикуется после сборки и проверки подписанных артефактов.
 # Подпись обновления не заменяет Developer ID/Authenticode и нотариализацию.
 name: release
 
@@ -220,8 +220,8 @@ jobs:
           path: dist
           merge-multiple: true
 
-      # Не перезаписываем существующие релизы. Владелец публикует готовый черновик вручную.
-      - name: Draft release
+      # Публикуем новый релиз, не перезаписывая существующие релизы и черновики.
+      - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -243,6 +243,6 @@ jobs:
             echo "Release or draft already exists; no assets were changed." >&2
             exit 1
           fi
-          gh release create "$TAG" "${files[@]}" --draft "${prerelease[@]}" \
+          gh release create "$TAG" "${files[@]}" "${prerelease[@]}" \
             --title "Fireball Outcome $version" --verify-tag \
             --notes "Артефакты автообновления подписаны Ed25519ph. Это не подпись издателя ОС."
