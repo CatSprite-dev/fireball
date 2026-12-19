@@ -35,13 +35,24 @@ Unicode true
 ####
 !include "wails_tools.nsh"
 
+!if "${WAILS_INSTALL_SCOPE}" == "user"
+    !define INSTALL_REG HKCU
+!else
+    !define INSTALL_REG HKLM
+!endif
+
+# CI передаёт полную версию, включая суффикс beta.
+!ifndef INFO_DISPLAYVERSION
+    !define INFO_DISPLAYVERSION "${INFO_PRODUCTVERSION}"
+!endif
+
 # The version information for this two must consist of 4 parts
 VIProductVersion "${INFO_PRODUCTVERSION}.0"
 VIFileVersion    "${INFO_PRODUCTVERSION}.0"
 
 VIAddVersionKey "CompanyName"     "${INFO_COMPANYNAME}"
 VIAddVersionKey "FileDescription" "${INFO_PRODUCTNAME} Installer"
-VIAddVersionKey "ProductVersion"  "${INFO_PRODUCTVERSION}"
+VIAddVersionKey "ProductVersion"  "${INFO_DISPLAYVERSION}"
 VIAddVersionKey "FileVersion"     "${INFO_PRODUCTVERSION}"
 VIAddVersionKey "LegalCopyright"  "${INFO_COPYRIGHT}"
 VIAddVersionKey "ProductName"     "${INFO_PRODUCTNAME}"
@@ -80,18 +91,79 @@ OutFile "..\..\..\bin\${INFO_PROJECTNAME}-${ARCH}-installer.exe" # Name of the i
 !endif
 ShowInstDetails show # This will always show the installation details.
 
+Var previousDir
+Var stageDir
+
+!macro checkNotRunning
+    FindWindow $0 "" "${INFO_PRODUCTNAME}"
+    ${If} $0 != 0
+        MessageBox MB_ICONSTOP "Please close ${INFO_PRODUCTNAME} and try again." /SD IDOK
+        SetErrorLevel 1
+        Abort
+    ${EndIf}
+!macroend
+
 Function .onInit
-   !insertmacro wails.checkArchitecture
+    !insertmacro wails.checkArchitecture
+    SetRegView 64
+    ReadRegStr $previousDir ${INSTALL_REG} "${UNINST_KEY}" "InstallLocation"
+    ${If} $previousDir == ""
+        # У предыдущего установщика есть только путь к uninstall.exe в кавычках.
+        ReadRegStr $0 ${INSTALL_REG} "${UNINST_KEY}" "UninstallString"
+        ${If} $0 != ""
+            StrCpy $0 $0 -1 1
+            ${GetParent} "$0" $previousDir
+        ${EndIf}
+    ${EndIf}
+    ${If} $previousDir != ""
+        StrCpy $INSTDIR $previousDir
+    ${EndIf}
 FunctionEnd
 
 Section
     !insertmacro wails.setShellContext
+    !insertmacro checkNotRunning
+
+    ${If} $previousDir != ""
+    ${AndIf} $previousDir != $INSTDIR
+        MessageBox MB_ICONSTOP "Update ${INFO_PRODUCTNAME} in $previousDir or uninstall it before changing the folder." /SD IDOK
+        SetErrorLevel 1
+        Abort
+    ${EndIf}
+    ${If} $previousDir == ""
+        ${If} ${FileExists} "$INSTDIR\${PRODUCT_EXECUTABLE}"
+        ${OrIf} ${FileExists} "$INSTDIR\uninstall.exe"
+            MessageBox MB_ICONSTOP "This folder contains conflicting files. Choose a separate folder for ${INFO_PRODUCTNAME}." /SD IDOK
+            Abort
+        ${EndIf}
+    ${EndIf}
 
     !insertmacro wails.webview2runtime
 
-    SetOutPath $INSTDIR
-    
+    # Извлекаем оба файла полностью на том же томе. При ошибке извлечения
+    # рабочая программа остаётся на месте.
+    ClearErrors
+    SetOutPath "$INSTDIR"
+    GetTempFileName $stageDir "$INSTDIR"
+    IfErrors installError
+    Delete "$stageDir"
+    SetOutPath "$stageDir"
+    IfErrors installError
+    SetOverwrite try
     !insertmacro wails.files
+    IfErrors installError
+    WriteUninstaller "$stageDir\uninstall.exe"
+    IfErrors installError
+
+    SetOutPath "$INSTDIR"
+    # MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH. Без переноса между томами,
+    # поэтому закрытый исполняемый файл заменяется только после успешной записи.
+    # Перенос деинсталлятора первым сохраняет прежний EXE, если файл заблокирован.
+    System::Call 'kernel32::MoveFileExW(w "$stageDir\uninstall.exe", w "$INSTDIR\uninstall.exe", i 9) i .r0'
+    StrCmp $0 0 installError
+    System::Call 'kernel32::MoveFileExW(w "$stageDir\${PRODUCT_EXECUTABLE}", w "$INSTDIR\${PRODUCT_EXECUTABLE}", i 9) i .r0'
+    StrCmp $0 0 installError
+    RMDir "$stageDir"
 
     CreateShortcut "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
     CreateShortCut "$DESKTOP\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
@@ -99,15 +171,43 @@ Section
     !insertmacro wails.associateFiles
     !insertmacro wails.associateCustomProtocols
     
-    !insertmacro wails.writeUninstaller
+    !insertmacro wails.registerUninstaller
+    WriteRegStr ${INSTALL_REG} "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
+    WriteRegStr ${INSTALL_REG} "${UNINST_KEY}" "DisplayVersion" "${INFO_DISPLAYVERSION}"
+    Goto installDone
+
+    installError:
+        SetOutPath "$INSTDIR"
+        ${If} $stageDir != ""
+            Delete "$stageDir\${PRODUCT_EXECUTABLE}"
+            Delete "$stageDir\uninstall.exe"
+            RMDir "$stageDir"
+        ${EndIf}
+        MessageBox MB_ICONSTOP "Could not install ${PRODUCT_EXECUTABLE}. Close ${INFO_PRODUCTNAME} and try again." /SD IDOK
+        SetErrorLevel 1
+        Abort
+    installDone:
 SectionEnd
 
 Section "uninstall" 
     !insertmacro wails.setShellContext
+    !insertmacro checkNotRunning
 
-    RMDir /r "$AppData\${PRODUCT_EXECUTABLE}" # Remove the WebView2 DataPath
+    # Не удаляем одноимённые файлы при запуске копии uninstall.exe из чужой папки.
+    SetRegView 64
+    ReadRegStr $0 ${INSTALL_REG} "${UNINST_KEY}" "InstallLocation"
+    ${If} $0 != $INSTDIR
+        MessageBox MB_ICONSTOP "Run the uninstaller from the registered ${INFO_PRODUCTNAME} folder." /SD IDOK
+        Abort
+    ${EndIf}
 
-    RMDir /r $INSTDIR
+    # Удаляем только файлы установки. Данные и настройки принадлежат пользователю.
+    ClearErrors
+    Delete "$INSTDIR\${PRODUCT_EXECUTABLE}"
+    ${If} ${Errors}
+        MessageBox MB_ICONSTOP "Could not remove ${PRODUCT_EXECUTABLE}. Close ${INFO_PRODUCTNAME} and try again." /SD IDOK
+        Abort
+    ${EndIf}
 
     Delete "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk"
     Delete "$DESKTOP\${INFO_PRODUCTNAME}.lnk"
@@ -116,4 +216,5 @@ Section "uninstall"
     !insertmacro wails.unassociateCustomProtocols
 
     !insertmacro wails.deleteUninstaller
+    RMDir "$INSTDIR"
 SectionEnd

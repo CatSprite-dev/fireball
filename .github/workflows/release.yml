@@ -1,6 +1,6 @@
-# Сборка Fireball Outcome для macOS (.dmg) и Windows (установщик NSIS).
-# По тегу v* файлы кладутся в черновик релиза этого тега, при ручном запуске остаются артефактами запуска.
-# Приложение не подписано: сознательно, для пробы.
+# Сборка Fireball Outcome для macOS и Windows.
+# По тегу v* подписанные артефакты обновления и ручные установщики кладутся в черновик.
+# Подпись обновления не заменяет Developer ID/Authenticode и нотариализацию.
 name: release
 
 on:
@@ -11,6 +11,10 @@ on:
 env:
   # Папка проекта: корень репозитория.
   PROJECT: "."
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -41,7 +45,7 @@ jobs:
         run: |
           if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then version="${GITHUB_REF_NAME#v}"; else version="0.0.0-dev"; fi
           numeric="${version%%-*}"
-          [[ "$numeric" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad version: $version"; exit 1; }
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]] || exit 1
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "numeric=$numeric" >> "$GITHUB_OUTPUT"
 
@@ -58,26 +62,33 @@ jobs:
         working-directory: ${{ env.PROJECT }}/app/frontend
         run: npm ci
 
-      # Строка версии целиком там, где допустим текст; только числа там, где их требует формат.
+      # Полная SemVer остаётся в бинарнике; поля Info.plist должны быть числовыми.
       - name: Set app version
         working-directory: ${{ env.PROJECT }}/app/build/darwin
         run: |
-          plutil -replace CFBundleShortVersionString -string "${{ steps.version.outputs.version }}" Info.plist
+          plutil -replace CFBundleShortVersionString -string "${{ steps.version.outputs.numeric }}" Info.plist
           plutil -replace CFBundleVersion -string "${{ steps.version.outputs.numeric }}" Info.plist
 
       # Universal (arm64 + Intel): .app из package:universal, потом .dmg из него.
       - name: Build .dmg
         working-directory: ${{ env.PROJECT }}/app
         run: |
-          wails3 task darwin:package:universal
+          wails3 task darwin:package:universal FIREBALL_BUILD_VERSION="${{ steps.version.outputs.version }}"
           wails3 task darwin:create:dmg
-          lipo -info "bin/Fireball Outcome.app/Contents/MacOS/fireball"
+          bundle="bin/Fireball Outcome.app/Contents"
+          lipo "$bundle/MacOS/fireball" -verify_arch arm64 x86_64
+          # При замене .app идентификатор должен остаться прежним для настроек WebKit.
+          test "$(plutil -extract CFBundleIdentifier raw "$bundle/Info.plist")" = "io.github.catsprite-dev.fireball-outcome"
+          hdiutil verify "bin/Fireball Outcome.dmg"
           mv "bin/Fireball Outcome.dmg" "bin/Fireball-Outcome-${{ steps.version.outputs.version }}-macos-universal.dmg"
+          (cd bin && zip -qry "Fireball-Outcome-${{ steps.version.outputs.version }}-darwin-amd64-arm64.zip" "Fireball Outcome.app")
 
       - uses: actions/upload-artifact@v4
         with:
           name: macos
-          path: ${{ env.PROJECT }}/app/bin/Fireball-Outcome-*.dmg
+          path: |
+            ${{ env.PROJECT }}/app/bin/Fireball-Outcome-${{ steps.version.outputs.version }}-macos-universal.dmg
+            ${{ env.PROJECT }}/app/bin/Fireball-Outcome-${{ steps.version.outputs.version }}-darwin-amd64-arm64.zip
           if-no-files-found: error
 
   windows:
@@ -105,7 +116,7 @@ jobs:
         run: |
           if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then version="${GITHUB_REF_NAME#v}"; else version="0.0.0-dev"; fi
           numeric="${version%%-*}"
-          [[ "$numeric" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad version: $version"; exit 1; }
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]] || exit 1
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "numeric=$numeric" >> "$GITHUB_OUTPUT"
 
@@ -133,47 +144,105 @@ jobs:
         run: |
           version="${{ steps.version.outputs.version }}"
           numeric="${{ steps.version.outputs.numeric }}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]] || exit 1
           sed -i -e "s/\"file_version\": \"[^\"]*\"/\"file_version\": \"$numeric\"/" \
                  -e "s/\"ProductVersion\": \"[^\"]*\"/\"ProductVersion\": \"$version\"/" info.json
           sed -i "s/!define INFO_PRODUCTVERSION \"[^\"]*\"/!define INFO_PRODUCTVERSION \"$numeric\"/" nsis/wails_tools.nsh
+          sed -i "s/!define INFO_DISPLAYVERSION \"[^\"]*\"/!define INFO_DISPLAYVERSION \"$version\"/" nsis/project.nsi
           grep -q "\"file_version\": \"$numeric\"" info.json
           grep -q "\"ProductVersion\": \"$version\"" info.json
           grep -q "!define INFO_PRODUCTVERSION \"$numeric\"" nsis/wails_tools.nsh
+          grep -Fq "!define INFO_DISPLAYVERSION \"$version\"" nsis/project.nsi
 
       - name: Build installer
         working-directory: ${{ env.PROJECT }}/app
         run: |
-          wails3 task windows:package ARCH=amd64
-          mv bin/fireball-amd64-installer.exe "bin/Fireball-Outcome-${{ steps.version.outputs.version }}-windows-amd64-setup.exe"
+          wails3 task windows:package ARCH=amd64 INSTALL_SCOPE=user FIREBALL_BUILD_VERSION="${{ steps.version.outputs.version }}"
+          mv bin/fireball-amd64-installer.exe "bin/Fireball-Outcome-${{ steps.version.outputs.version }}-windows-amd64-installer.exe"
+          cp bin/fireball.exe "bin/Fireball-Outcome-${{ steps.version.outputs.version }}-windows-amd64.exe"
 
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: ${{ env.PROJECT }}/app/bin/Fireball-Outcome-*.exe
+          path: |
+            ${{ env.PROJECT }}/app/bin/Fireball-Outcome-${{ steps.version.outputs.version }}-windows-amd64-installer.exe
+            ${{ env.PROJECT }}/app/bin/Fireball-Outcome-${{ steps.version.outputs.version }}-windows-amd64.exe
+          if-no-files-found: error
+
+  sign-update:
+    if: github.ref_type == 'tag'
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    environment: release-signing
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Install Wails updater tooling
+        env:
+          CGO_ENABLED: "0"
+        run: go install "github.com/wailsapp/wails/v3/cmd/wails3@$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
+
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          pattern: "{macos,windows}"
+          path: dist
+          merge-multiple: true
+
+      - name: Sign and verify updater manifest
+        env:
+          FIREBALL_UPDATE_SEED: ${{ secrets.FIREBALL_UPDATE_SEED }}
+        run: bash .github/scripts/sign-update-manifest.sh dist "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" internal/update/keys/updater.pub
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: updater-manifest
+          path: dist/fireball-update-manifest.json
           if-no-files-found: error
 
   release:
     if: github.ref_type == 'tag'
-    needs: [macos, windows]
+    needs: [macos, windows, sign-update]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
           path: dist
           merge-multiple: true
 
-      # Черновик: опубликовать вручную после проверки. Повторный запуск по тому же тегу заменяет файлы.
+      # Не перезаписываем существующие релизы. Владелец публикует готовый черновик вручную.
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
+          version="${TAG#v}"
+          files=(
+            "dist/Fireball-Outcome-${version}-macos-universal.dmg"
+            "dist/Fireball-Outcome-${version}-darwin-amd64-arm64.zip"
+            "dist/Fireball-Outcome-${version}-windows-amd64-installer.exe"
+            "dist/Fireball-Outcome-${version}-windows-amd64.exe"
+            "dist/fireball-update-manifest.json"
+          )
+          for file in "${files[@]}"; do test -s "$file"; done
+
           prerelease=()
           if [[ "$TAG" == *-* ]]; then prerelease=(--prerelease); fi
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --draft "${prerelease[@]}" --title "Fireball Outcome ${TAG#v}" --verify-tag --notes "Приложение не подписано."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release or draft already exists; no assets were changed." >&2
+            exit 1
           fi
-          gh release upload "$TAG" dist/* --clobber
+          gh release create "$TAG" "${files[@]}" --draft "${prerelease[@]}" \
+            --title "Fireball Outcome $version" --verify-tag \
+            --notes "Артефакты автообновления подписаны Ed25519ph. Это не подпись издателя ОС."
